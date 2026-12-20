@@ -62,7 +62,11 @@ def default_rules_path() -> Path:
     user = data_dir() / "rules.yaml"
     if user.exists():
         return user
-    # packaged/default next to repo
+    # packaged default (inside tracker package)
+    pkg = Path(__file__).resolve().parent / "rules.default.yaml"
+    if pkg.exists():
+        return pkg
+    # repo/dev default
     here = Path(__file__).resolve().parent.parent / "rules.default.yaml"
     return here
 

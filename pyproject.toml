@@ -23,4 +23,4 @@ tracker = "tracker.cli:main"
 include = ["tracker*"]
 
 [tool.setuptools.package-data]
-tracker = ["web/*", "web/**/*"]
+tracker = ["web/*", "web/**/*", "rules.default.yaml"]
