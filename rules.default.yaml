@@ -1,0 +1,29 @@
+# Map app name or window title (regex, case-insensitive) to a category.
+# First match wins. "app" matches process/app name, "title" matches window title.
+# Category is free-form; these are defaults.
+
+rules:
+  - app: "^(code|code - insiders|vscodium|cursor|sublime_text|subl|vim|nvim|neovim|emacs|jetbrains-|idea|pycharm|webstorm|goland|clion|rider|android studio)$"
+    category: code
+  - app: "^(gnome-terminal|konsole|kitty|alacritty|wezterm|foot|xterm|tilix|terminator|iterm2|windowsterminal|warp|hyper)$"
+    category: terminal
+  - app: "^(firefox|google-chrome|chromium|brave|microsoft edge|safari|vivaldi|opera|librewolf|epiphany)$"
+    title: "(github|gitlab|stack overflow|docs\\.|localhost|127\\.0\\.0\\.1)"
+    category: code
+  - app: "^(firefox|google-chrome|chromium|brave|microsoft edge|safari|vivaldi|opera|librewolf|epiphany)$"
+    title: "(youtube|twitch|netflix|spotify|disney)"
+    category: media
+  - app: "^(firefox|google-chrome|chromium|brave|microsoft edge|safari|vivaldi|opera|librewolf|epiphany)$"
+    category: web
+  - app: "^(discord|slack|telegram|signal|whatsapp|teams|microsoft teams|element|thunderbird|evolution|mail)$"
+    category: chat
+  - app: "^(spotify|vlc|mpv|rhythmbox|totem|celluloid|apple music)$"
+    category: media
+  - app: "^(steam|lutris|heroic|minecraft)"
+    category: games
+  - app: "^(nautilus|dolphin|thunar|finder|explorer|nemo|files)$"
+    category: files
+  - app: "^(libreoffice|soffice|writer|calc|impress|evince|okular|zathura|preview|acrobat)$"
+    category: documents
+
+default_category: other
