@@ -1,24 +1,24 @@
 # Tracker
 
-Malý lokální nástroj pro sledování toho, **kolik času trávíš na kterém OS, v jakých aplikacích a na jakých typech aktivit**.
+A small local tool that tracks **how much time you spend on each OS, in which apps, and on which kinds of activities**.
 
-- běží jako malý agent na **Windows / macOS / Linuxu** (X11 i Wayland)
-- každých pár sekund zaznamená aktivní aplikaci, titulek okna a idle čas
-- ukládá data lokálně do **SQLite**
-- umí **CLI report** i jednoduchý **web dashboard**
-- umí `merge` více DB (hodí se, když máš každý OS zvlášť a sdílíš složku / syncthing)
+- runs as a small agent on **Windows / macOS / Linux** (X11 and Wayland)
+- samples the active app, window title, and idle time every few seconds
+- stores data locally in **SQLite**
+- provides a **CLI report** and a simple **web dashboard**
+- supports `merge` for multiple databases (useful when each OS keeps its own DB in a shared/synced folder)
 
-> Cíl projektu: jednoduchý, malý, rozšiřitelný GitHub projekt. Ne cloud, ne telemetrie.
+> Project goal: a simple, small, extensible GitHub project. No cloud, no telemetry.
 
-## Jak to funguje
+## How it works
 
-1. Na každém OS běží agent `tracker run`.
-2. Agent vzorkuje aktivní okno každých `N` sekund (default 5 s).
-3. Pokud jsi idle déle než práh (default 120 s), čas se počítá jako idle.
-4. Záznamy se zapisují do lokální SQLite DB.
-5. `tracker report` nebo `tracker web` ukáže souhrny (per OS / app / kategorie).
+1. Run the agent on each OS with `tracker run`.
+2. The agent samples the active window every `N` seconds (default: 5 s).
+3. If you are idle longer than the threshold (default: 120 s), time is counted as idle.
+4. Events are written to a local SQLite database.
+5. `tracker report` or `tracker web` shows summaries (by OS / app / category).
 
-## Instalace
+## Installation
 
 ```bash
 cd tracker
@@ -31,25 +31,26 @@ source .venv/bin/activate
 pip install -e ".[web]"
 ```
 
-Minimální závislost: `psutil`. Web dashboard potřebuje `flask` (volitelný extra `web`).
+Minimal dependency: `psutil`. The web dashboard needs `flask` (optional `web` extra).
 
-## Použití
+## Usage
 
-### 1) Spusť agenta (foreground)
+### 1) Run the agent (foreground)
 
 ```bash
 tracker run
-# nebo
+# or
 python -m tracker run
 ```
 
-Užitečné volby:
+Useful options:
 
 ```bash
-tracker run --interval 5 --idle-threshold 120 --db ~/tracker.db
+tracker --db ~/tracker.db run --interval 5 --idle-threshold 120
+tracker --db ~/tracker.db run --once   # single sample (debug)
 ```
 
-### 2) Report v terminálu
+### 2) Terminal report
 
 ```bash
 tracker report --since today --by category
@@ -71,21 +72,21 @@ tracker report --since all --csv --out all.csv
 tracker web --host 127.0.0.1 --port 8787
 ```
 
-Otevři: http://127.0.0.1:8787
+Open: http://127.0.0.1:8787
 
-Dashboard čte stejnou SQLite DB a ukazuje souhrny + poslední vzorky.
+The dashboard reads the same SQLite DB and shows summaries + recent samples.
 
-### 4) Merge DB z více OS
+### 4) Merge DBs from multiple OSes
 
-Pokud máš na každém OS vlastní DB (doporučeno), můžeš je sloučit:
+If each OS keeps its own DB (recommended), merge them into one report DB:
 
 ```bash
 tracker --db ~/merged.db merge /mnt/shared/tracker-linux.db
 tracker --db ~/merged.db merge /mnt/shared/tracker-windows.db
-tracker report --db ~/merged.db --since week --by os
+tracker --db ~/merged.db report --since week --by os
 ```
 
-Deduplikace je jednoduchá (podle timestamp+os+app+title+seconds).
+Deduplication is simple (by timestamp + os + app + title + seconds).
 
 ## Autostart
 
@@ -95,25 +96,25 @@ tracker autostart status
 tracker autostart uninstall
 ```
 
-- **Linux:** vytvoří `~/.config/systemd/user/tracker.service` a zapne ho (`systemctl --user`)
-- **macOS:** vytvoří `~/Library/LaunchAgents/com.user.tracker.plist` a načte ho přes `launchctl`
-- **Windows:** vytvoří Scheduled Task `TrackerAgent` (spouštění při přihlášení)
+- **Linux:** creates `~/.config/systemd/user/tracker.service` and enables it (`systemctl --user`)
+- **macOS:** creates `~/Library/LaunchAgents/com.user.tracker.plist` and loads it via `launchctl`
+- **Windows:** creates a Scheduled Task `TrackerAgent` (runs at logon)
 
-> Na macOS může být potřeba povolit Accessibility permission pro čtení titulku okna. Na Linuxu/Waylandu závisí dostupnost titulku na compositoru.
+> On macOS, Accessibility permission may be required to read window titles. On Linux/Wayland, title access depends on the compositor.
 
-## Pravidla kategorií
+## Category rules
 
-Soubor `rules.default.yaml` mapuje app/titulek na kategorie (`code`, `web`, `chat`, `media`, ...).
+`rules.default.yaml` maps app/title to categories (`code`, `web`, `chat`, `media`, ...).
 
-Vlastní pravidla můžeš dát do:
+Custom rules can be placed at:
 
 - `~/.local/share/tracker/rules.yaml` (Linux)
 - `~/Library/Application Support/tracker/rules.yaml` (macOS)
 - `%APPDATA%\tracker\rules.yaml` (Windows)
 
-nebo spustit s `--rules /cesta/k/rules.yaml`.
+or passed with `--rules /path/to/rules.yaml`.
 
-Formát:
+Format:
 
 ```yaml
 rules:
@@ -125,49 +126,49 @@ rules:
 default_category: other
 ```
 
-Pravidla se vyhodnocují shora dolů, první shoda vyhrává.
+Rules are evaluated top-to-bottom; first match wins.
 
-## Podpora OS / backendů
+## OS / backend support
 
-| OS | Backend | App | Titulek okna | Idle | Poznámka |
+| OS | Backend | App | Window title | Idle | Note |
 |---|---|---:|---:|---:|---|
-| Windows | Win32 API (`ctypes`) | ano | ano | ano | bez extra závislostí |
-| macOS | AppKit/Quartz (`pyobjc`) / osascript | ano | většinou | ano | titulky mohou vyžadovat Accessibility permission |
-| Linux X11 | `xprop`/`xdotool` + `xprintidle` | ano | ano | ano | nejjednodušší cesta |
-| Linux Wayland (Hyprland) | `hyprctl` | ano | ano | částečně | funguje dobře |
-| Linux Wayland (Sway/wlroots) | `swaymsg`/IPC | ano | ano | částečně | funguje dobře |
-| Linux Wayland (KDE) | best-effort (`kdotool`/XWayland) | částečně | částečně | částečně | závisí na nástrojích/prostředí |
-| Linux Wayland (GNOME) | best-effort (DBus extension) | částečně | částečně | ano (Mutter IdleMonitor) | nativně omezené; pro plná data je potřeba GNOME extension |
+| Windows | Win32 API (`ctypes`) | yes | yes | yes | no extra deps |
+| macOS | AppKit/Quartz (`pyobjc`) / osascript | yes | mostly | yes | titles may require Accessibility permission |
+| Linux X11 | `xprop`/`xdotool` + `xprintidle` | yes | yes | yes | simplest path |
+| Linux Wayland (Hyprland) | `hyprctl` | yes | yes | partial | works well |
+| Linux Wayland (Sway/wlroots) | `swaymsg`/IPC | yes | yes | partial | works well |
+| Linux Wayland (KDE) | best-effort (`kdotool`/XWayland) | partial | partial | partial | depends on tools/environment |
+| Linux Wayland (GNOME) | best-effort (DBus extension) | partial | partial | yes (Mutter IdleMonitor) | natively limited; full data may need a GNOME extension |
 
-## Struktura projektu
+## Project structure
 
 ```text
 tracker/
   tracker/
-    backends/      # OS-specifické získávání aktivního okna/idle
-    web/           # statický dashboard (Flask šablona + JS/CSS)
+    backends/      # OS-specific active window/idle detection
+    web/           # static dashboard (Flask template + JS/CSS)
     cli.py         # CLI
     core.py        # sampling loop
     storage.py     # SQLite
-    rules.py       # kategorizace
+    rules.py       # categorization
     report.py      # report/export
   rules.default.yaml
   pyproject.toml
 ```
 
-## Omezení (upřímně)
+## Limitations (honest)
 
-- Na **GNOME Wayland** není standardní API pro aktivní okno; bez extension může být app/title omezené.
-- Titulky oken mohou obsahovat citlivé info (názvy dokumentů). Data jsou lokální, ale ber to v potaz.
-- `merge` je jednoduchý (bez pokročilého conflict resolution).
+- On **GNOME Wayland** there is no standard active-window API; without an extension app/title can be limited.
+- Window titles may contain sensitive info (document names). Data is local, but keep that in mind.
+- `merge` is simple (no advanced conflict resolution).
 
-## Vývoj
+## Development
 
 ```bash
 pip install -e ".[web,dev]"
 pytest -q
 ```
 
-## Licence
+## License
 
 MIT
