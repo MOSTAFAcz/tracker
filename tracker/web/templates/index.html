@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tracker Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>
+        <p class="eyebrow">Local activity tracker</p>
+        <h1>Tracker</h1>
+        <p class="sub">Time spent across operating systems, apps, and categories.</p>
+      </div>
+      <div class="controls">
+        <label>Range
+          <select id="since">
+            <option value="today" selected>Today</option>
+            <option value="24h">Last 24h</option>
+            <option value="week">Last 7 days</option>
+            <option value="month">Last 30 days</option>
+            <option value="all">All time</option>
+          </select>
+        </label>
+        <label>Group by
+          <select id="by">
+            <option value="category" selected>Category</option>
+            <option value="app">App</option>
+            <option value="os">OS</option>
+            <option value="title">Title</option>
+          </select>
+        </label>
+        <button id="refresh" class="btn">Refresh</button>
+      </div>
+    </header>
+
+    <section class="cards">
+      <div class="card">
+        <div class="card-label">Tracked time</div>
+        <div class="card-value" id="totalTime">-</div>
+        <div class="card-meta" id="totalMeta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Range</div>
+        <div class="card-value small" id="rangeValue">-</div>
+        <div class="card-meta" id="rangeMeta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Top entry</div>
+        <div class="card-value small" id="topEntry">-</div>
+        <div class="card-meta" id="topMeta">-</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="tableTitle">By category</h2>
+        <a id="exportLink" class="link" href="/api/export.csv?since=today">Export CSV</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th class="num">Time</th>
+              <th class="num">Share</th>
+              <th class="bar-col">Distribution</th>
+            </tr>
+          </thead>
+          <tbody id="summaryBody">
+            <tr><td colspan="4" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Recent samples</h2>
+        <span class="muted">Latest tracked events</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>OS</th>
+              <th>App</th>
+              <th>Category</th>
+              <th>Title</th>
+              <th class="num">Dur.</th>
+            </tr>
+          </thead>
+          <tbody id="recentBody">
+            <tr><td colspan="6" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Local-only. Data stored in your tracker SQLite DB.</span>
+      <span id="status" class="muted"></span>
+    </footer>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
