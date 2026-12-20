@@ -20,6 +20,7 @@ class LinuxWaylandBackend(Backend):
             self._kde_plasma,
             self._gnome,
             self._wlr_foreign_toplevel,
+            self._xwayland_fallback,
         ):
             try:
                 res = fn()
@@ -185,6 +186,17 @@ class LinuxWaylandBackend(Backend):
                 except Exception:
                     pass
         return None
+
+    def _xwayland_fallback(self) -> Optional[ActiveWindow]:
+        # XWayland apps expose window info via X11 APIs when DISPLAY is present.
+        if not os.environ.get("DISPLAY"):
+            return None
+        try:
+            from .linux_x11 import LinuxX11Backend
+
+            return LinuxX11Backend().get_active_window()
+        except Exception:
+            return None
 
     def get_idle_seconds(self) -> float:
         # Wayland has no universal idle API. Try common options.

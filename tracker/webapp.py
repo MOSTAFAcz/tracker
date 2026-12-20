@@ -21,8 +21,11 @@ def create_app(db_path: Optional[Path] = None):
     db_path = Path(db_path) if db_path else default_db_path()
 
     def get_storage() -> Storage:
-        # new connection per request is fine for sqlite; keeps it simple
-        return Storage(db_path)
+        # Read-only is enough for dashboard and avoids writer locks.
+        if not db_path.exists():
+            # Create schema by opening writable once, then close.
+            Storage(db_path).close()
+        return Storage(db_path, readonly=True)
 
     @app.get("/")
     def index():

@@ -105,6 +105,11 @@ class Tracker:
             self._stop.wait(sleep_for)
         self._log("Tracker stopped.")
 
+    def run_once(self) -> Event:
+        event = self.sample_once()
+        self.storage.record_event(event)
+        return event
+
     def _install_signals(self) -> None:
         def _handle(signum, frame):
             self._log(f"Received signal {signum}, stopping...")

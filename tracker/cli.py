@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--interval", type=float, default=5.0, help="Sampling interval in seconds (default: 5)")
     run.add_argument("--idle-threshold", type=float, default=120.0, help="Idle threshold in seconds (default: 120)")
     run.add_argument("--rules", default=str(default_rules_path()), help="Path to rules YAML")
+    run.add_argument("--once", action="store_true", help="Collect a single sample and exit")
     run.add_argument("--quiet", action="store_true", help="Less output")
 
     rep = sub.add_parser("report", help="Show time summary")
@@ -64,6 +65,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     )
     t = Tracker(cfg)
     try:
+        if args.once:
+            e = t.run_once()
+            if not args.quiet:
+                print(f"sampled: os={e.os_name} app={e.app} category={e.category} idle={e.idle} title={e.title[:80]}")
+            return 0
         t.run_forever()
     finally:
         t.close()
