@@ -21,8 +21,9 @@ A small local tool that tracks **how much time you spend on each OS, in which ap
 ## Installation
 
 ```bash
+git clone https://github.com/MOSTAFAcz/tracker.git
 cd tracker
-python -m venv .venv
+python3 -m venv .venv
 # Linux/macOS
 source .venv/bin/activate
 # Windows (PowerShell)
@@ -32,6 +33,7 @@ pip install -e ".[web]"
 ```
 
 Minimal dependency: `psutil`. The web dashboard needs `flask` (optional `web` extra).
+On macOS, for the best app/title detection you can also install `pyobjc` (`pip install pyobjc`).
 
 ## Usage
 
