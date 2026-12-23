@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS collections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_assignments (
+    app TEXT PRIMARY KEY,
+    collection_id INTEGER NOT NULL,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_app_assignments_collection ON app_assignments(collection_id);
 """
 
 
@@ -127,27 +141,30 @@ class Storage:
 
     def summary(self, by: str = "app", since: Optional[str] = None, os_name: Optional[str] = None) -> list[dict[str, Any]]:
         col_map = {
-            "app": "app",
-            "os": "os_name",
-            "category": "category",
-            "title": "title",
+            "app": "e.app",
+            "os": "e.os_name",
+            "category": "e.category",
+            "title": "e.title",
+            "collection": "COALESCE(c.name, '(unassigned)')",
         }
-        col = col_map.get(by, "app")
-        where = ["idle = 0"]
+        col = col_map.get(by, "e.app")
+        where = ["e.idle = 0"]
         params: list[Any] = []
         since_ts = self._since_ts(since)
         if since_ts is not None:
-            where.append("ts >= ?")
+            where.append("e.ts >= ?")
             params.append(since_ts)
         if os_name:
-            where.append("os_name = ?")
+            where.append("e.os_name = ?")
             params.append(os_name)
         where_sql = " AND ".join(where)
+        join = "LEFT JOIN app_assignments a ON a.app = e.app LEFT JOIN collections c ON c.id = a.collection_id" if by == "collection" or True else ""
         q = f"""
-            SELECT {col} AS key, SUM(seconds) AS seconds, COUNT(*) AS samples
-            FROM events
+            SELECT {col} AS key, SUM(e.seconds) AS seconds, COUNT(*) AS samples
+            FROM events e
+            {join}
             WHERE {where_sql}
-            GROUP BY {col}
+            GROUP BY key
             ORDER BY seconds DESC
         """
         with self._lock:
@@ -262,3 +279,100 @@ class Storage:
                 )
                 inserted = len(to_add)
         return inserted
+
+    def list_collections(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT c.id, c.name, c.created_at,
+                       COUNT(a.app) AS app_count
+                FROM collections c
+                LEFT JOIN app_assignments a ON a.collection_id = c.id
+                GROUP BY c.id, c.name, c.created_at
+                ORDER BY c.created_at ASC, c.name ASC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_collection(self, name: str) -> dict[str, Any]:
+        name = sanitize_text(name, 60)
+        if not name:
+            raise ValueError("Collection name is required")
+        now = time.time()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO collections(name, created_at) VALUES (?, ?)",
+                (name, now),
+            )
+            row_id = cur.lastrowid
+        return {"id": row_id, "name": name, "created_at": now, "app_count": 0}
+
+    def delete_collection(self, collection_id: int) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM app_assignments WHERE collection_id = ?", (int(collection_id),))
+            self._conn.execute("DELETE FROM collections WHERE id = ?", (int(collection_id),))
+
+    def rename_collection(self, collection_id: int, name: str) -> None:
+        name = sanitize_text(name, 60)
+        if not name:
+            raise ValueError("Collection name is required")
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE collections SET name = ? WHERE id = ?", (name, int(collection_id)))
+
+    def list_known_apps(self, since: Optional[str] = None) -> list[dict[str, Any]]:
+        where = ["e.idle = 0", "e.app != ''", "e.app != 'idle'"]
+        params: list[Any] = []
+        since_ts = self._since_ts(since)
+        if since_ts is not None:
+            where.append("e.ts >= ?")
+            params.append(since_ts)
+        where_sql = " AND ".join(where)
+        q = f"""
+            SELECT e.app AS app, SUM(e.seconds) AS seconds, MAX(e.ts) AS last_ts,
+                   c.name AS collection_name, c.id AS collection_id
+            FROM events e
+            LEFT JOIN app_assignments a ON a.app = e.app
+            LEFT JOIN collections c ON c.id = a.collection_id
+            WHERE {where_sql}
+            GROUP BY e.app, c.name, c.id
+            ORDER BY seconds DESC
+        """
+        with self._lock:
+            rows = self._conn.execute(q, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def assign_app(self, app: str, collection_id: int) -> None:
+        app = sanitize_text(app, 200)
+        if not app:
+            raise ValueError("App is required")
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT id FROM collections WHERE id = ?", (int(collection_id),)).fetchone()
+            if not row:
+                raise ValueError("Collection not found")
+            self._conn.execute(
+                """
+                INSERT INTO app_assignments(app, collection_id, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(app) DO UPDATE SET collection_id=excluded.collection_id, updated_at=excluded.updated_at
+                """,
+                (app, int(collection_id), time.time()),
+            )
+
+    def unassign_app(self, app: str) -> None:
+        app = sanitize_text(app, 200)
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM app_assignments WHERE app = ?", (app,))
+
+    def list_assignments(self, collection_id: Optional[int] = None) -> list[dict[str, Any]]:
+        where = "WHERE a.collection_id = ?" if collection_id is not None else ""
+        params: list[Any] = [int(collection_id)] if collection_id is not None else []
+        q = f"""
+            SELECT a.app, a.collection_id, c.name AS collection_name, a.updated_at
+            FROM app_assignments a
+            JOIN collections c ON c.id = a.collection_id
+            {where}
+            ORDER BY c.name ASC, a.app ASC
+        """
+        with self._lock:
+            rows = self._conn.execute(q, params).fetchall()
+        return [dict(r) for r in rows]

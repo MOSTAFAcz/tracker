@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quiet", action="store_true", help="Less output")
 
     rep = sub.add_parser("report", help="Show time summary")
-    rep.add_argument("--by", choices=["app", "os", "category", "title"], default="category", help="Group by")
+    rep.add_argument("--by", choices=["app", "os", "category", "title", "collection"], default="category", help="Group by")
     rep.add_argument("--since", default="today", help="Range: today, 24h, week, month, Nd, Nh, all")
     rep.add_argument("--os", dest="os_name", default=None, help="Filter by OS (linux/windows/macos)")
     rep.add_argument("--csv", action="store_true", help="Export CSV to stdout instead of table")

@@ -20,12 +20,11 @@ def create_app(db_path: Optional[Path] = None):
     app = Flask(__name__, template_folder="web/templates", static_folder="web/static")
     db_path = Path(db_path) if db_path else default_db_path()
 
-    def get_storage() -> Storage:
-        # Read-only is enough for dashboard and avoids writer locks.
-        if not db_path.exists():
-            # Create schema by opening writable once, then close.
-            Storage(db_path).close()
-        return Storage(db_path, readonly=True)
+    # Ensure DB/schema exists (also applies lightweight migrations for new tables).
+    Storage(db_path).close()
+
+    def get_storage(readonly: bool = True) -> Storage:
+        return Storage(db_path, readonly=readonly)
 
     @app.get("/")
     def index():
@@ -84,6 +83,66 @@ def create_app(db_path: Optional[Path] = None):
 
             csv_text = export_csv(st, since=since, os_name=os_name)
             return app.response_class(csv_text, mimetype="text/csv")
+        finally:
+            st.close()
+
+    @app.get("/api/collections")
+    def api_collections():
+        since = request.args.get("since", "month")
+        st = get_storage()
+        try:
+            return jsonify({"ok": True, "collections": st.list_collections(), "apps": st.list_known_apps(since=since)})
+        finally:
+            st.close()
+
+    @app.post("/api/collections")
+    def api_create_collection():
+        payload = request.get_json(silent=True) or {}
+        name = (payload.get("name") or "").strip()
+        st = get_storage(readonly=False)
+        try:
+            item = st.create_collection(name)
+            return jsonify({"ok": True, "collection": item})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.delete("/api/collections/<int:collection_id>")
+    def api_delete_collection(collection_id: int):
+        st = get_storage(readonly=False)
+        try:
+            st.delete_collection(collection_id)
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.post("/api/assignments")
+    def api_assign_app():
+        payload = request.get_json(silent=True) or {}
+        app_name = (payload.get("app") or "").strip()
+        collection_id = payload.get("collection_id")
+        st = get_storage(readonly=False)
+        try:
+            st.assign_app(app_name, int(collection_id))
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.delete("/api/assignments")
+    def api_unassign_app():
+        payload = request.get_json(silent=True) or {}
+        app_name = (payload.get("app") or request.args.get("app") or "").strip()
+        st = get_storage(readonly=False)
+        try:
+            st.unassign_app(app_name)
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
         finally:
             st.close()
 
