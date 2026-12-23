@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -9,7 +9,7 @@ from .storage import Storage
 from .util import default_db_path
 
 
-def create_app(db_path: Optional[Path] = None):
+def create_app(db_path: Optional[Path] = None, token: Optional[str] = None):
     try:
         from flask import Flask, jsonify, render_template, request
     except Exception as e:
@@ -19,6 +19,7 @@ def create_app(db_path: Optional[Path] = None):
 
     app = Flask(__name__, template_folder="web/templates", static_folder="web/static")
     db_path = Path(db_path) if db_path else default_db_path()
+    token = token or None
 
     # Ensure DB/schema exists (also applies lightweight migrations for new tables).
     Storage(db_path).close()
@@ -26,9 +27,45 @@ def create_app(db_path: Optional[Path] = None):
     def get_storage(readonly: bool = True) -> Storage:
         return Storage(db_path, readonly=readonly)
 
+    @app.before_request
+    def auth():
+        if not token or not request.path.startswith("/api/"):
+            return None
+        supplied = request.headers.get("X-Auth-Token") or request.args.get("token")
+        if supplied != token:
+            return jsonify({"ok": False, "error": "Unauthorized"}), 401
+        return None
+
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", token=token)
+
+    @app.get("/api/live")
+    def api_live():
+        active = None
+        try:
+            from .backends import get_backend
+
+            win = get_backend().get_active_window()
+            if win:
+                active = {"app": win.app, "title": win.title}
+        except Exception:
+            pass
+        st = get_storage()
+        try:
+            last = st.recent(limit=1)
+            last = last[0] if last else None
+            alive = bool(last and (time.time() - float(last.get("ts") or 0)) <= 30)
+            return jsonify({
+                "ok": True,
+                "active": active,
+                "agent_alive": alive,
+                "last_ts": last.get("ts") if last else None,
+                "last_dt": fmt_dt(last.get("ts")) if last else None,
+                "server_ts": time.time(),
+            })
+        finally:
+            st.close()
 
     @app.get("/api/summary")
     def api_summary():
@@ -91,7 +128,13 @@ def create_app(db_path: Optional[Path] = None):
         since = request.args.get("since", "month")
         st = get_storage()
         try:
-            return jsonify({"ok": True, "collections": st.list_collections(), "apps": st.list_known_apps(since=since)})
+            return jsonify({
+                "ok": True,
+                "collections": st.list_collections(),
+                "apps": st.list_known_apps(since=since),
+                "goals": st.list_goals(),
+                "today_seconds": st.collection_seconds(since="today"),
+            })
         finally:
             st.close()
 
@@ -141,6 +184,52 @@ def create_app(db_path: Optional[Path] = None):
         try:
             st.unassign_app(app_name)
             return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.post("/api/goals")
+    def api_set_goal():
+        payload = request.get_json(silent=True) or {}
+        st = get_storage(readonly=False)
+        try:
+            st.set_goal(int(payload.get("collection_id")), str(payload.get("mode", "limit")), float(payload.get("seconds", 0)))
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.delete("/api/goals")
+    def api_delete_goal():
+        payload = request.get_json(silent=True) or {}
+        cid = payload.get("collection_id") or request.args.get("collection_id")
+        st = get_storage(readonly=False)
+        try:
+            st.delete_goal(int(cid))
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.get("/api/config/export")
+    def api_config_export():
+        st = get_storage()
+        try:
+            return jsonify({"ok": True, "config": st.config_export()})
+        finally:
+            st.close()
+
+    @app.post("/api/config/import")
+    def api_config_import():
+        payload = request.get_json(silent=True) or {}
+        cfg = payload.get("config", payload)
+        st = get_storage(readonly=False)
+        try:
+            result = st.config_import(cfg)
+            return jsonify({"ok": True, "imported": result})
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 400
         finally:

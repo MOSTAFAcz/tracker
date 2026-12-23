@@ -59,6 +59,7 @@ tracker report --since today --by category
 tracker report --since week --by app
 tracker report --since month --by os
 tracker report --since today --by title
+tracker report --since week --by collection
 ```
 
 CSV export:
@@ -76,7 +77,14 @@ tracker web --host 127.0.0.1 --port 8787
 
 Open: http://127.0.0.1:8787
 
-The dashboard reads the same SQLite DB and shows summaries + recent samples.
+The dashboard reads the same SQLite DB and shows summaries, a timeline, a live "Right now" indicator with auto-refresh, collections with daily goals/limits, and config export/import.
+
+To protect the dashboard/API with a token:
+
+```bash
+tracker web --token my-secret
+# or set TRACKER_TOKEN=my-secret
+```
 
 ### 4) Merge DBs from multiple OSes
 
@@ -89,6 +97,19 @@ tracker --db ~/merged.db report --since week --by os
 ```
 
 Deduplication is simple (by timestamp + os + app + title + seconds).
+
+Collections, app assignments, and daily goals/limits can be backed up and restored:
+
+```bash
+tracker config export > config.json
+tracker config import config.json
+```
+
+## Diagnostics
+
+```bash
+tracker doctor   # OS, backend, active-window probe, dependencies, permissions, DB health
+```
 
 ## Autostart
 
@@ -154,6 +175,7 @@ tracker/
     storage.py     # SQLite
     rules.py       # categorization
     report.py      # report/export
+    doctor.py      # environment/health checks
   rules.default.yaml
   pyproject.toml
 ```
