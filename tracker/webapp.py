@@ -100,9 +100,11 @@ def create_app(db_path: Optional[Path] = None, token: Optional[str] = None):
     @app.get("/api/recent")
     def api_recent():
         limit = int(request.args.get("limit", "50"))
+        q = request.args.get("q") or None
+        since = request.args.get("since") or None
         st = get_storage()
         try:
-            rows = st.recent(limit=limit)
+            rows = st.recent_filtered(limit=limit, q=q, since=since)
             for r in rows:
                 r["datetime"] = fmt_dt(r.get("ts"))
                 r["seconds_human"] = fmt_duration(float(r.get("seconds") or 0))
@@ -126,15 +128,187 @@ def create_app(db_path: Optional[Path] = None, token: Optional[str] = None):
     @app.get("/api/collections")
     def api_collections():
         since = request.args.get("since", "month")
+        q = request.args.get("q") or None
         st = get_storage()
         try:
             return jsonify({
                 "ok": True,
                 "collections": st.list_collections(),
-                "apps": st.list_known_apps(since=since),
+                "apps": st.list_known_apps(since=since, q=q),
                 "goals": st.list_goals(),
                 "today_seconds": st.collection_seconds(since="today"),
             })
+        finally:
+            st.close()
+
+    @app.get("/api/heatmap")
+    def api_heatmap():
+        since = request.args.get("since", "week")
+        st = get_storage()
+        try:
+            return jsonify({"ok": True, "since": since, "rows": st.heatmap(since=since)})
+        finally:
+            st.close()
+
+    @app.get("/api/settings")
+    def api_get_settings():
+        st = get_storage()
+        try:
+            return jsonify({"ok": True, "settings": st.get_settings(), "ignore_patterns": st.list_ignore_patterns()})
+        finally:
+            st.close()
+
+    @app.post("/api/settings")
+    def api_set_settings():
+        payload = request.get_json(silent=True) or {}
+        st = get_storage(readonly=False)
+        try:
+            for key, value in payload.items():
+                st.set_setting(key, value)
+            return jsonify({"ok": True, "settings": st.get_settings()})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.post("/api/ignore")
+    def api_add_ignore():
+        payload = request.get_json(silent=True) or {}
+        st = get_storage(readonly=False)
+        try:
+            item = st.add_ignore_pattern(str(payload.get("kind", "app")), str(payload.get("pattern", "")), str(payload.get("action", "skip")))
+            return jsonify({"ok": True, "pattern": item})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.delete("/api/ignore/<int:pattern_id>")
+    def api_delete_ignore(pattern_id: int):
+        st = get_storage(readonly=False)
+        try:
+            st.delete_ignore_pattern(pattern_id)
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.get("/api/focus")
+    def api_focus():
+        st = get_storage()
+        try:
+            sessions = st.list_focus_sessions(limit=15)
+            active = next((s for s in sessions if s["active"]), None)
+            return jsonify({"ok": True, "active": active, "sessions": sessions})
+        finally:
+            st.close()
+
+    @app.post("/api/focus")
+    def api_start_focus():
+        payload = request.get_json(silent=True) or {}
+        st = get_storage(readonly=False)
+        try:
+            cid = payload.get("collection_id")
+            session = st.start_focus_session(int(cid) if cid not in (None, "", "all") else None, int(payload.get("planned_minutes", 25)) * 60)
+            return jsonify({"ok": True, "session": session})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.delete("/api/focus")
+    def api_stop_focus():
+        st = get_storage(readonly=False)
+        try:
+            session = st.stop_focus_session()
+            return jsonify({"ok": True, "session": session})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
+
+    @app.get("/api/rules")
+    def api_get_rules():
+        from .util import default_rules_path, data_dir
+
+        user = data_dir() / "rules.yaml"
+        source = user if user.exists() else default_rules_path()
+        text = source.read_text(encoding="utf-8") if source.exists() else ""
+        return jsonify({"ok": True, "text": text, "custom": user.exists(), "path": str(source)})
+
+    @app.put("/api/rules")
+    def api_put_rules():
+        from .rules import RuleEngine, _load_yaml_simple
+        from .util import data_dir
+
+        payload = request.get_json(silent=True) or {}
+        text = str(payload.get("text", ""))
+        try:
+            data = _load_yaml_simple(text)
+            RuleEngine(data.get("rules") or [], data.get("default_category") or "other")
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        user = data_dir() / "rules.yaml"
+        user.parent.mkdir(parents=True, exist_ok=True)
+        user.write_text(text, encoding="utf-8")
+        return jsonify({"ok": True, "path": str(user)})
+
+    @app.delete("/api/rules")
+    def api_reset_rules():
+        from .util import data_dir
+
+        user = data_dir() / "rules.yaml"
+        if user.exists():
+            user.unlink()
+        return jsonify({"ok": True})
+
+    @app.get("/api/autostart")
+    def api_autostart_status():
+        from .autostart import autostart_status
+
+        return jsonify({"ok": True, "status": autostart_status()})
+
+    @app.post("/api/autostart")
+    def api_autostart_toggle():
+        from .autostart import install_autostart, uninstall_autostart
+
+        payload = request.get_json(silent=True) or {}
+        action = str(payload.get("action", "install"))
+        st = get_storage()
+        try:
+            settings = st.get_settings()
+        finally:
+            st.close()
+        if action == "install":
+            msg = install_autostart(interval=int(settings["interval"]), idle_threshold=int(settings["idle_threshold"]))
+        elif action == "uninstall":
+            msg = uninstall_autostart()
+        else:
+            return jsonify({"ok": False, "error": "Unknown action"}), 400
+        return jsonify({"ok": True, "message": msg})
+
+    @app.get("/api/report.md")
+    def api_report_md():
+        from .report import markdown_report
+
+        since = request.args.get("since", "week")
+        st = get_storage()
+        try:
+            md = markdown_report(st, since=since)
+            return app.response_class(md, mimetype="text/markdown", headers={"Content-Disposition": f'attachment; filename="tracker-{since}.md"'})
+        finally:
+            st.close()
+
+    @app.get("/api/report.json")
+    def api_report_json():
+        from .report import json_report
+
+        since = request.args.get("since", "week")
+        by = request.args.get("by", "category")
+        st = get_storage()
+        try:
+            return jsonify({"ok": True, "report": json_report(st, since=since, by=by)})
         finally:
             st.close()
 

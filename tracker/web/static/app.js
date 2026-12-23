@@ -34,45 +34,71 @@ function setStatus(msg) {
   document.getElementById('status').textContent = msg;
 }
 
+function toast(title, message) {
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<strong>${esc(title)}</strong><span>${esc(message)}</span>`;
+  box.appendChild(el);
+  setTimeout(() => el.classList.add('show'), 10);
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, 6500);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, { body: message });
+  }
+}
+
 let selectedCollectionId = 'all';
 let collectionsCache = [];
 let goalsCache = [];
 let todaySeconds = {};
+let activeFocus = null;
+let notifiedLimits = JSON.parse(localStorage.getItem('tracker-notified-limits') || '{}');
 
 async function load() {
   const since = document.getElementById('since').value;
   const by = document.getElementById('by').value;
-  const exportLink = document.getElementById('exportLink');
-  exportLink.href = `/api/export.csv?since=${encodeURIComponent(since)}`;
+  const q = document.getElementById('recentSearch').value.trim();
+  const exportParams = `since=${encodeURIComponent(since)}&by=${encodeURIComponent(by)}`;
+  document.getElementById('exportLink').href = `/api/export.csv?since=${encodeURIComponent(since)}`;
+  document.getElementById('exportJson').href = `/api/report.json?${exportParams}`;
+  document.getElementById('exportMd').href = `/api/report.md?since=${encodeURIComponent(since)}`;
 
   document.getElementById('tableTitle').textContent = `By ${by}`;
   setStatus('Loading...');
 
   try {
-    const [summary, recent, collections, timeline, live] = await Promise.all([
+    const [summary, recent, collections, timeline, heatmap, live, osSummary, focus] = await Promise.all([
       fetchJSON(`/api/summary?since=${encodeURIComponent(since)}&by=${encodeURIComponent(by)}`),
-      fetchJSON(`/api/recent?limit=30`),
+      fetchJSON(`/api/recent?limit=30${q ? '&q=' + encodeURIComponent(q) : ''}`),
       fetchJSON(`/api/collections?since=${encodeURIComponent(since)}`),
       fetchJSON(`/api/timeline?since=${encodeURIComponent(since)}`),
-      fetchJSON(`/api/live`)
+      fetchJSON(`/api/heatmap?since=${encodeURIComponent(since)}`),
+      fetchJSON('/api/live'),
+      fetchJSON(`/api/summary?since=${encodeURIComponent(since)}&by=os`),
+      fetchJSON('/api/focus')
     ]);
     renderSummary(summary);
     renderRecent(recent);
     renderCollections(collections);
     renderTimeline(timeline);
+    renderHeatmap(heatmap);
+    renderOSSummary(osSummary);
     renderLive(live);
+    renderFocus(focus);
+    checkGoalAlerts();
     setStatus(`Updated ${new Date().toLocaleTimeString()}`);
   } catch (e) {
     console.error(e);
     setStatus('Error loading data');
     document.getElementById('summaryBody').innerHTML = `<tr><td colspan="4" class="muted">Error: ${esc(e.message)}</td></tr>`;
-    document.getElementById('recentBody').innerHTML = `<tr><td colspan="6" class="muted">Error: ${esc(e.message)}</td></tr>`;
   }
 }
 
 async function loadLive() {
   try {
     renderLive(await fetchJSON('/api/live'));
+    const focus = await fetchJSON('/api/focus');
+    renderFocus(focus);
   } catch (e) { /* ignore transient */ }
 }
 
@@ -81,6 +107,20 @@ async function refreshCollections() {
   try {
     renderCollections(await fetchJSON(`/api/collections?since=${encodeURIComponent(since)}`));
   } catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+function checkGoalAlerts() {
+  const todayKey = new Date().toISOString().slice(0, 10);
+  for (const g of goalsCache) {
+    if (g.mode !== 'limit' || Number(g.seconds) <= 0) continue;
+    const used = todaySeconds[g.collection_name] || 0;
+    const key = `${todayKey}:${g.collection_id}`;
+    if (used > Number(g.seconds) && !notifiedLimits[key]) {
+      notifiedLimits[key] = true;
+      localStorage.setItem('tracker-notified-limits', JSON.stringify(notifiedLimits));
+      toast('Daily limit reached', `${g.collection_name} exceeded ${Math.round(Number(g.seconds) / 60)} min today`);
+    }
+  }
 }
 
 function renderLive(data) {
@@ -92,6 +132,35 @@ function renderLive(data) {
   document.getElementById('nowMeta').textContent = `${dot}${title}`;
 }
 
+function renderFocus(data) {
+  activeFocus = data.active || null;
+  const sel = document.getElementById('focusCollection');
+  const target = activeFocus ? String(activeFocus.collection_id ?? 'all') : selectedCollectionId;
+  sel.innerHTML = '<option value="all">General</option>' +
+    collectionsCache.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  if ([...sel.options].some(o => o.value === target)) sel.value = target;
+  const timer = document.getElementById('focusTimer');
+  if (!activeFocus) {
+    timer.textContent = 'Not running';
+  } else {
+    const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - activeFocus.started_at));
+    const remaining = activeFocus.planned_seconds - elapsed;
+    const mm = String(Math.floor(Math.abs(remaining) / 60)).padStart(2, '0');
+    const ss = String(Math.abs(remaining) % 60).padStart(2, '0');
+    timer.textContent = remaining > 0 ? `Focus ${mm}:${ss} left` : `Overtime ${mm}:${ss}`;
+  }
+}
+
+function renderOSSummary(data) {
+  const el = document.getElementById('osBreakdown');
+  const rows = (data && data.rows) || [];
+  if (!rows.length) { el.innerHTML = ''; return; }
+  const total = rows.reduce((a, r) => a + r.seconds, 0) || 1;
+  el.innerHTML = '<span class="os-label">By OS</span>' + rows.map(r =>
+    `<span class="pill os-pill">${esc(r.key)} ${percent(r.seconds, total)}%</span>`
+  ).join('');
+}
+
 function renderTimeline(data) {
   const el = document.getElementById('timeline');
   const rows = data.rows || [];
@@ -100,16 +169,33 @@ function renderTimeline(data) {
     return;
   }
   const byBucket = {};
-  for (const r of rows) {
-    byBucket[r.ts] = (byBucket[r.ts] || 0) + (r.seconds || 0);
-  }
+  for (const r of rows) byBucket[r.ts] = (byBucket[r.ts] || 0) + (r.seconds || 0);
   const keys = Object.keys(byBucket).map(Number).sort((a, b) => a - b);
   const max = Math.max(...keys.map(k => byBucket[k]), 1);
   el.innerHTML = keys.map(k => {
     const pct = Math.max(2, Math.round((byBucket[k] / max) * 100));
-    const label = new Date(k * 1000).toLocaleString();
-    return `<div class="tl-bar" style="height:${pct}%" title="${esc(label)} — ${formatSeconds(byBucket[k])}"></div>`;
+    return `<div class="tl-bar" style="height:${pct}%" title="${esc(new Date(k * 1000).toLocaleString())} — ${formatSeconds(byBucket[k])}"></div>`;
   }).join('');
+}
+
+function renderHeatmap(data) {
+  const el = document.getElementById('heatmap');
+  const map = {};
+  for (const r of (data.rows || [])) map[`${r.weekday}:${r.hour}`] = r.seconds;
+  const max = Math.max(...Object.values(map), 1);
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  let html = '<div class="hm-grid"><div></div>';
+  for (let h = 0; h < 24; h += 2) html += `<span class="hm-hour">${h}</span>`;
+  for (let d = 0; d < 7; d++) {
+    html += `<span class="hm-day">${days[d]}</span>`;
+    for (let h = 0; h < 24; h++) {
+      const sec = map[`${d}:${h}`] || 0;
+      const level = sec === 0 ? 0 : Math.min(4, Math.ceil((sec / max) * 4));
+      html += `<span class="hm-cell l${level}" title="${days[d]} ${h}:00 — ${formatSeconds(sec)}"></span>`;
+    }
+  }
+  html += '</div>';
+  el.innerHTML = html;
 }
 
 function renderSummary(data) {
@@ -119,13 +205,11 @@ function renderSummary(data) {
   document.getElementById('totalMeta').textContent = `${totals.samples || 0} samples`;
   document.getElementById('rangeValue').textContent = fmtRange(data.since || 'today');
   document.getElementById('rangeMeta').textContent = (totals.first_dt && totals.last_dt && totals.first_dt !== '-')
-    ? `${totals.first_dt} → ${totals.last_dt}`
-    : 'No data in range';
+    ? `${totals.first_dt} → ${totals.last_dt}` : 'No data in range';
 
   if (rows.length > 0) {
-    const top = rows[0];
-    document.getElementById('topEntry').textContent = top.key || '-';
-    document.getElementById('topMeta').textContent = `${top.seconds_human} (${percent(top.seconds, totals.seconds)}%)`;
+    document.getElementById('topEntry').textContent = rows[0].key || '-';
+    document.getElementById('topMeta').textContent = `${rows[0].seconds_human} (${percent(rows[0].seconds, totals.seconds)}%)`;
   } else {
     document.getElementById('topEntry').textContent = '-';
     document.getElementById('topMeta').textContent = 'No data';
@@ -139,14 +223,7 @@ function renderSummary(data) {
   const total = totals.seconds || rows.reduce((a, r) => a + (r.seconds || 0), 0) || 1;
   body.innerHTML = rows.map(r => {
     const pct = percent(r.seconds, total);
-    return `
-      <tr>
-        <td>${esc(r.key || '(unknown)')}</td>
-        <td class="num">${esc(r.seconds_human || '')}</td>
-        <td class="num">${pct}%</td>
-        <td class="bar-col"><div class="bar"><span style="width:${pct}%"></span></div></td>
-      </tr>
-    `;
+    return `<tr><td>${esc(r.key || '(unknown)')}</td><td class="num">${esc(r.seconds_human || '')}</td><td class="num">${pct}%</td><td class="bar-col"><div class="bar"><span style="width:${pct}%"></span></div></td></tr>`;
   }).join('');
 }
 
@@ -175,22 +252,21 @@ function renderCollections(data) {
   todaySeconds = data.today_seconds || {};
   const apps = data.apps || [];
   const tabs = document.getElementById('collectionsTabs');
-  const totalApps = apps.length;
-  const allTabs = [{ id: 'all', name: 'All apps', app_count: totalApps }, ...collectionsCache];
+  const allTabs = [{ id: 'all', name: 'All apps', app_count: apps.length }, ...collectionsCache];
   if (!allTabs.find(t => String(t.id) === String(selectedCollectionId))) selectedCollectionId = 'all';
   tabs.innerHTML = allTabs.map(c => {
     const active = String(c.id) === String(selectedCollectionId) ? ' active' : '';
-    const count = c.id === 'all' ? totalApps : (c.app_count ?? 0);
+    const count = c.id === 'all' ? apps.length : (c.app_count ?? 0);
     const del = (c.id !== 'all') ? `<span class="count" data-del="${c.id}" title="Delete">×</span>` : '';
     return `<button class="tab${active}" data-col="${esc(String(c.id))}">${esc(c.name)}<span class="count">${count}</span>${del}</button>`;
   }).join('');
-
   tabs.querySelectorAll('[data-col]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       const del = e.target.closest('[data-del]');
       if (del) { e.stopPropagation(); deleteCollection(del.getAttribute('data-del')); return; }
       selectedCollectionId = btn.getAttribute('data-col');
       renderCollections(data);
+      renderFocus({ active: activeFocus, sessions: [] });
     });
   });
 
@@ -237,32 +313,24 @@ function renderGoals() {
       status = `<span class="goal-status ${over ? 'over' : 'ok'}">${over ? 'OVER LIMIT' : (g.mode === 'target' && ratio >= 1 ? 'TARGET MET' : Math.round(ratio * 100) + '%')}</span>`;
     }
     const barPct = sec > 0 ? Math.min(100, Math.round((used / sec) * 100)) : 0;
-    return `
-      <div class="goal-row" data-col="${c.id}">
-        <span class="goal-name">${esc(c.name)}</span>
-        <select class="goal-mode"><option value="limit" ${g.mode === 'limit' ? 'selected' : ''}>Max / day</option><option value="target" ${g.mode === 'target' ? 'selected' : ''}>Target / day</option></select>
-        <input class="goal-seconds" type="number" min="0" max="86400" step="60" value="${sec}" placeholder="minutes→sec" />
-        <button class="small-btn goal-save">Save</button>
-        <div class="goal-progress"><div class="bar"><span style="width:${barPct}%"></span></div></div>
-        <span class="muted-inline">${formatSeconds(used)} today</span>
-        ${status}
-      </div>
-    `;
+    return `<div class="goal-row" data-col="${c.id}">
+      <span class="goal-name">${esc(c.name)}</span>
+      <select class="goal-mode"><option value="limit" ${g.mode === 'limit' ? 'selected' : ''}>Max / day</option><option value="target" ${g.mode === 'target' ? 'selected' : ''}>Target / day</option></select>
+      <input class="goal-seconds" type="number" min="0" max="86400" step="60" value="${sec}" />
+      <button class="small-btn goal-save">Save</button>
+      <div class="goal-progress"><div class="bar"><span style="width:${barPct}%"></span></div></div>
+      <span class="muted-inline">${formatSeconds(used)} today</span>
+      ${status}
+    </div>`;
   }).join('');
   el.querySelectorAll('.goal-row').forEach(row => {
-    const cid = Number(row.getAttribute('data-col'));
     row.querySelector('.goal-save').addEventListener('click', () => {
-      const mode = row.querySelector('.goal-mode').value;
-      const seconds = Number(row.querySelector('.goal-seconds').value) || 0;
-      saveGoal(cid, mode, seconds);
+      saveGoal(Number(row.getAttribute('data-col')), row.querySelector('.goal-mode').value, Number(row.querySelector('.goal-seconds').value) || 0);
     });
   });
 }
 
-function percent(value, total) {
-  if (!total) return '0.0';
-  return ((value / total) * 100).toFixed(1);
-}
+function percent(value, total) { return total ? ((value / total) * 100).toFixed(1) : '0.0'; }
 
 function formatSeconds(sec) {
   sec = Math.max(0, Math.round(sec));
@@ -282,11 +350,8 @@ async function createCollection() {
 
 async function deleteCollection(id) {
   if (!confirm('Delete this collection? Apps will become unassigned.')) return;
-  try {
-    await postJSON(`/api/collections/${id}`, {}, 'DELETE');
-    if (String(selectedCollectionId) === String(id)) selectedCollectionId = 'all';
-    await load();
-  } catch (e) { setStatus(`Error: ${e.message}`); }
+  try { await postJSON(`/api/collections/${id}`, {}, 'DELETE'); if (String(selectedCollectionId) === String(id)) selectedCollectionId = 'all'; await load(); }
+  catch (e) { setStatus(`Error: ${e.message}`); }
 }
 
 async function assignSelectedApp() {
@@ -314,12 +379,95 @@ async function saveGoal(collection_id, mode, seconds) {
 
 async function importConfig(file) {
   try {
-    const text = await file.text();
-    const cfg = JSON.parse(text);
+    const cfg = JSON.parse(await file.text());
     const res = await postJSON('/api/config/import', { config: cfg });
     setStatus(`Imported ${JSON.stringify(res.imported)}`);
+    await loadSettings();
     await load();
   } catch (e) { setStatus(`Import error: ${e.message}`); }
+}
+
+async function loadSettings() {
+  try {
+    const data = await fetchJSON('/api/settings');
+    const s = data.settings;
+    document.getElementById('setInterval').value = s.interval;
+    document.getElementById('setIdle').value = s.idle_threshold;
+    document.getElementById('setRedact').checked = !!s.redact_titles;
+    document.getElementById('setNotify').checked = !!s.desktop_notifications;
+    if (s.theme === 'dark') document.body.classList.add('dark');
+    renderIgnorePatterns(data.ignore_patterns || []);
+    if ('Notification' in window && Notification.permission === 'default' && s.desktop_notifications) {
+      Notification.requestPermission().catch(() => {});
+    }
+  } catch (e) { setStatus(`Settings error: ${e.message}`); }
+}
+
+function renderIgnorePatterns(patterns) {
+  const el = document.getElementById('ignoreList');
+  if (!patterns.length) { el.innerHTML = '<span class="muted-inline">No privacy patterns.</span>'; return; }
+  el.innerHTML = patterns.map(p => `<div class="pattern-row"><span class="pill">${esc(p.kind)}</span><code>${esc(p.pattern)}</code><span class="pill">${esc(p.action)}</span><button class="small-btn" data-del="${p.id}">Delete</button></div>`).join('');
+  el.querySelectorAll('[data-del]').forEach(btn => btn.addEventListener('click', () => deleteIgnore(btn.getAttribute('data-del'))));
+}
+
+async function saveSettings() {
+  try {
+    await postJSON('/api/settings', {
+      interval: Number(document.getElementById('setInterval').value),
+      idle_threshold: Number(document.getElementById('setIdle').value),
+      redact_titles: document.getElementById('setRedact').checked,
+      desktop_notifications: document.getElementById('setNotify').checked,
+      theme: document.body.classList.contains('dark') ? 'dark' : 'light'
+    });
+    setStatus('Settings saved');
+  } catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+async function addIgnore() {
+  try {
+    await postJSON('/api/ignore', {
+      kind: document.getElementById('ignoreKind').value,
+      action: document.getElementById('ignoreAction').value,
+      pattern: document.getElementById('ignorePattern').value.trim()
+    });
+    document.getElementById('ignorePattern').value = '';
+    await loadSettings();
+  } catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+async function deleteIgnore(id) {
+  try { await postJSON(`/api/ignore/${id}`, {}, 'DELETE'); await loadSettings(); }
+  catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+async function startFocus() {
+  try {
+    await postJSON('/api/focus', {
+      collection_id: selectedCollectionId === 'all' ? null : Number(selectedCollectionId),
+      planned_minutes: Number(document.getElementById('focusMinutes').value) || 25
+    });
+    await loadLive();
+  } catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+async function stopFocus() {
+  try { const r = await postJSON('/api/focus', {}, 'DELETE'); if (r.session) toast('Focus session ended', `Active time: ${formatSeconds(r.session.actual_seconds || 0)}`); await load(); }
+  catch (e) { setStatus(`Error: ${e.message}`); }
+}
+
+async function loadRules() {
+  try { const r = await fetchJSON('/api/rules'); document.getElementById('rulesEditor').value = r.text || ''; }
+  catch (e) { setStatus(`Rules error: ${e.message}`); }
+}
+
+async function loadAutostart() {
+  try {
+    const r = await fetchJSON('/api/autostart');
+    const installed = !!(r.status && (r.status.installed || r.status.enabled));
+    const btn = document.getElementById('autostartBtn');
+    btn.textContent = installed ? 'Autostart: installed (click to remove)' : 'Autostart: off (click to install)';
+    btn.dataset.action = installed ? 'uninstall' : 'install';
+  } catch (e) { setStatus(`Autostart error: ${e.message}`); }
 }
 
 document.getElementById('refresh').addEventListener('click', load);
@@ -330,20 +478,45 @@ document.getElementById('assignAppBtn').addEventListener('click', assignSelected
 document.getElementById('unassignAppBtn').addEventListener('click', unassignSelectedApp);
 document.getElementById('newCollectionName').addEventListener('keydown', (e) => { if (e.key === 'Enter') createCollection(); });
 document.getElementById('configImport').addEventListener('change', (e) => { if (e.target.files[0]) importConfig(e.target.files[0]); });
+document.getElementById('saveSettings').addEventListener('click', saveSettings);
+document.getElementById('addIgnore').addEventListener('click', addIgnore);
+document.getElementById('ignorePattern').addEventListener('keydown', (e) => { if (e.key === 'Enter') addIgnore(); });
+document.getElementById('focusStart').addEventListener('click', startFocus);
+document.getElementById('focusStop').addEventListener('click', stopFocus);
+document.getElementById('saveRules').addEventListener('click', async () => {
+  try { await postJSON('/api/rules', { text: document.getElementById('rulesEditor').value }, 'PUT'); setStatus('Rules saved'); }
+  catch (e) { setStatus(`Rules error: ${e.message}`); }
+});
+document.getElementById('resetRules').addEventListener('click', async () => {
+  if (!confirm('Reset category rules to default?')) return;
+  try { await postJSON('/api/rules', {}, 'DELETE'); await loadRules(); setStatus('Rules reset'); }
+  catch (e) { setStatus(`Rules error: ${e.message}`); }
+});
+document.getElementById('autostartBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('autostartBtn');
+  try {
+    const r = await postJSON('/api/autostart', { action: btn.dataset.action || 'install' });
+    toast('Autostart', r.message || 'Done');
+    await loadAutostart();
+  } catch (e) { setStatus(`Error: ${e.message}`); }
+});
+document.getElementById('themeToggle').addEventListener('click', async () => {
+  document.body.classList.toggle('dark');
+  localStorage.setItem('tracker-theme', document.body.classList.contains('dark') ? 'dark' : 'light');
+});
+let searchTimer = null;
+document.getElementById('recentSearch').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(load, 300);
+});
+if (localStorage.getItem('tracker-theme') === 'dark') document.body.classList.add('dark');
 
 const liveToggle = document.getElementById('liveToggle');
-liveToggle.addEventListener('change', () => { if (liveToggle.checked) { loadLive(); startLive(); } });
-let liveTimer = null;
-function startLive() {
-  if (liveTimer) clearInterval(liveTimer);
-  liveTimer = setInterval(() => {
-    if (liveToggle.checked) loadLive();
-  }, 5000);
-  let fullTimer = document._fullTimer;
-  if (!fullTimer) {
-    fullTimer = setInterval(() => { if (liveToggle.checked) load(); }, 30000);
-    document._fullTimer = fullTimer;
-  }
-}
-startLive();
+liveToggle.addEventListener('change', () => { if (liveToggle.checked) loadLive(); });
+setInterval(() => { if (liveToggle.checked) loadLive(); }, 5000);
+setInterval(() => { if (liveToggle.checked) load(); }, 30000);
+
 load();
+loadSettings();
+loadRules();
+loadAutostart();

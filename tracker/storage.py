@@ -52,6 +52,23 @@ CREATE TABLE IF NOT EXISTS collection_goals (
     updated_at REAL NOT NULL,
     FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS ignore_patterns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT 'skip',
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS focus_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collection_id INTEGER,
+    started_at REAL NOT NULL,
+    ended_at REAL,
+    planned_seconds INTEGER NOT NULL DEFAULT 1500,
+    FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE SET NULL
+);
 """
 
 
@@ -327,13 +344,16 @@ class Storage:
         with self._lock, self._conn:
             self._conn.execute("UPDATE collections SET name = ? WHERE id = ?", (name, int(collection_id)))
 
-    def list_known_apps(self, since: Optional[str] = None) -> list[dict[str, Any]]:
+    def list_known_apps(self, since: Optional[str] = None, q: Optional[str] = None) -> list[dict[str, Any]]:
         where = ["e.idle = 0", "e.app != ''", "e.app != 'idle'"]
         params: list[Any] = []
         since_ts = self._since_ts(since)
         if since_ts is not None:
             where.append("e.ts >= ?")
             params.append(since_ts)
+        if q and q.strip():
+            where.append("e.app LIKE ?")
+            params.append(f"%{q.strip()}%")
         where_sql = " AND ".join(where)
         q = f"""
             SELECT e.app AS app, SUM(e.seconds) AS seconds, MAX(e.ts) AS last_ts,
@@ -439,21 +459,15 @@ class Storage:
             rows = self._conn.execute(q, params).fetchall()
         return {str(r["key"]): float(r["seconds"] or 0) for r in rows}
 
-    def config_export(self) -> dict[str, Any]:
-        return {
-            "version": 1,
-            "collections": self.list_collections(),
-            "assignments": self.list_assignments(),
-            "goals": self.list_goals(),
-        }
-
     def config_import(self, data: dict[str, Any]) -> dict[str, int]:
         if not isinstance(data, dict):
             raise ValueError("Invalid config")
         collections = data.get("collections") or []
         assignments = data.get("assignments") or []
         goals = data.get("goals") or []
-        n_col = n_app = n_goal = 0
+        settings = data.get("settings") or {}
+        ignore_patterns = data.get("ignore_patterns") or []
+        n_col = n_app = n_goal = n_setting = n_ignore = 0
         id_map: dict[int, int] = {}
         with self._lock, self._conn:
             for c in collections:
@@ -513,4 +527,198 @@ class Storage:
                     (cid, mode, secs, time.time()),
                 )
                 n_goal += 1
-        return {"collections": n_col, "assignments": n_app, "goals": n_goal}
+        for key, value in settings.items():
+            try:
+                self.set_setting(key, value)
+                n_setting += 1
+            except ValueError:
+                continue
+        existing_patterns = {(p["kind"], p["pattern"]) for p in self.list_ignore_patterns()}
+        for p in ignore_patterns:
+            try:
+                if (p.get("kind"), p.get("pattern")) in existing_patterns:
+                    continue
+                self.add_ignore_pattern(str(p.get("kind", "app")), str(p.get("pattern", "")), str(p.get("action", "skip")))
+                n_ignore += 1
+            except ValueError:
+                continue
+        return {"collections": n_col, "assignments": n_app, "goals": n_goal, "settings": n_setting, "ignore_patterns": n_ignore}
+
+    def get_settings(self) -> dict[str, Any]:
+        defaults = {
+            "interval": 60,
+            "idle_threshold": 300,
+            "redact_titles": False,
+            "desktop_notifications": False,
+            "theme": "light",
+        }
+        with self._lock:
+            rows = self._conn.execute("SELECT key, value FROM meta WHERE key LIKE 'setting.%'").fetchall()
+        for r in rows:
+            key = r["key"][len("setting."):]
+            raw = r["value"]
+            if key in ("interval", "idle_threshold"):
+                try:
+                    defaults[key] = int(float(raw))
+                except (TypeError, ValueError):
+                    pass
+            elif key in ("redact_titles", "desktop_notifications"):
+                defaults[key] = str(raw).lower() in ("1", "true", "yes", "on")
+            else:
+                defaults[key] = raw
+        return defaults
+
+    def set_setting(self, key: str, value: Any) -> None:
+        allowed = {"interval", "idle_threshold", "redact_titles", "desktop_notifications", "theme"}
+        if key not in allowed:
+            raise ValueError(f"Unknown setting: {key}")
+        if key in ("interval", "idle_threshold"):
+            val = str(int(max(5, min(86400, float(value)))))
+        elif key in ("redact_titles", "desktop_notifications"):
+            val = "1" if str(value).lower() in ("1", "true", "yes", "on") else "0"
+        else:
+            val = "dark" if str(value).lower() == "dark" else "light"
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (f"setting.{key}", val),
+            )
+
+    def list_ignore_patterns(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, kind, pattern, action, created_at FROM ignore_patterns ORDER BY id ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_ignore_pattern(self, kind: str, pattern: str, action: str = "skip") -> dict[str, Any]:
+        kind = (kind or "app").strip().lower()
+        action = (action or "skip").strip().lower()
+        pattern = sanitize_text(pattern, 300)
+        if kind not in ("app", "title"):
+            raise ValueError("Pattern kind must be 'app' or 'title'")
+        if action not in ("skip", "redact"):
+            raise ValueError("Pattern action must be 'skip' or 'redact'")
+        if not pattern:
+            raise ValueError("Pattern is required")
+        import re
+        try:
+            re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex: {exc}") from exc
+        now = time.time()
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO ignore_patterns(kind, pattern, action, created_at) VALUES (?, ?, ?, ?)",
+                (kind, pattern, action, now),
+            )
+            pid = int(cur.lastrowid)
+        return {"id": pid, "kind": kind, "pattern": pattern, "action": action, "created_at": now}
+
+    def delete_ignore_pattern(self, pattern_id: int) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM ignore_patterns WHERE id = ?", (int(pattern_id),))
+
+    def start_focus_session(self, collection_id: Optional[int], planned_seconds: int) -> dict[str, Any]:
+        now = time.time()
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE focus_sessions SET ended_at = ? WHERE ended_at IS NULL", (now,))
+            cur = self._conn.execute(
+                "INSERT INTO focus_sessions(collection_id, started_at, planned_seconds) VALUES (?, ?, ?)",
+                (int(collection_id) if collection_id is not None else None, now, int(max(60, min(8 * 3600, planned_seconds)))),
+            )
+            sid = int(cur.lastrowid)
+        return {"id": sid, "collection_id": collection_id, "started_at": now, "planned_seconds": int(planned_seconds)}
+
+    def stop_focus_session(self, session_id: Optional[int] = None) -> Optional[dict[str, Any]]:
+        now = time.time()
+        with self._lock, self._conn:
+            if session_id is not None:
+                row = self._conn.execute("SELECT * FROM focus_sessions WHERE id = ?", (int(session_id),)).fetchone()
+            else:
+                row = self._conn.execute("SELECT * FROM focus_sessions WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+            if not row:
+                return None
+            self._conn.execute("UPDATE focus_sessions SET ended_at = ? WHERE id = ?", (now, row["id"]))
+            out = dict(row)
+            out["ended_at"] = now
+        return out
+
+    def list_focus_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT f.*, c.name AS collection_name
+                FROM focus_sessions f
+                LEFT JOIN collections c ON c.id = f.collection_id
+                ORDER BY f.started_at DESC
+                LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            end = d["ended_at"] if d["ended_at"] is not None else time.time()
+            d["active"] = d["ended_at"] is None
+            d["actual_seconds"] = self._focus_seconds(d["started_at"], end)
+            out.append(d)
+        return out
+
+    def _focus_seconds(self, start: float, end: float) -> float:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT COALESCE(SUM(seconds), 0) AS s FROM events WHERE idle = 0 AND ts >= ? AND ts <= ?",
+                (float(start), float(end)),
+            ).fetchone()
+        return float(r["s"] or 0)
+
+    def heatmap(self, since: Optional[str] = "week") -> list[dict[str, Any]]:
+        since_ts = self._since_ts(since or "week")
+        where = ["e.idle = 0"]
+        params: list[Any] = []
+        if since_ts is not None:
+            where.append("e.ts >= ?")
+            params.append(since_ts)
+        where_sql = " AND ".join(where)
+        q = f"""
+            SELECT e.ts, e.seconds
+            FROM events e
+            WHERE {where_sql}
+        """
+        with self._lock:
+            rows = self._conn.execute(q, params).fetchall()
+        buckets: dict[tuple[int, int], float] = {}
+        for r in rows:
+            lt = time.localtime(float(r["ts"]))
+            key = (lt.tm_wday, lt.tm_hour)
+            buckets[key] = buckets.get(key, 0.0) + float(r["seconds"] or 0)
+        return [{"weekday": wd, "hour": hr, "seconds": sec} for (wd, hr), sec in sorted(buckets.items())]
+
+    def recent_filtered(self, limit: int = 50, q: Optional[str] = None, since: Optional[str] = None) -> list[dict[str, Any]]:
+        where = ["1=1"]
+        params: list[Any] = []
+        since_ts = self._since_ts(since)
+        if since_ts is not None:
+            where.append("ts >= ?")
+            params.append(since_ts)
+        if q and q.strip():
+            pat = f"%{q.strip()}%"
+            where.append("(app LIKE ? OR title LIKE ? OR category LIKE ? OR os_name LIKE ?)")
+            params.extend([pat, pat, pat, pat])
+        where_sql = " AND ".join(where)
+        q_sql = f"SELECT ts, os_name, app, title, category, seconds, idle FROM events WHERE {where_sql} ORDER BY ts DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            rows = self._conn.execute(q_sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def config_export(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "collections": self.list_collections(),
+            "assignments": self.list_assignments(),
+            "goals": self.list_goals(),
+            "settings": self.get_settings(),
+            "ignore_patterns": self.list_ignore_patterns(),
+        }

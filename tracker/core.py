@@ -9,6 +9,8 @@ from typing import Optional
 
 from .backends import get_backend
 from .models import Event
+from .notifier import notify
+from .privacy import PrivacyFilter
 from .rules import RuleEngine
 from .storage import Storage
 from .util import clamp_seconds, detect_os, sanitize_text
@@ -29,9 +31,48 @@ class Tracker:
         self.os_name = detect_os()
         self.backend = get_backend()
         self.storage = Storage(config.db_path)
+        self.rules_path = config.rules_path
         self.rules = RuleEngine.load(config.rules_path)
+        self._rules_mtime = self._rules_file_mtime()
+        self._settings = self.storage.get_settings()
+        self.privacy = PrivacyFilter.from_storage(self.storage)
+        self._notified_limits: dict[int, float] = {}
         self._stop = threading.Event()
         self._last_warning = 0.0
+
+    def _rules_file_mtime(self) -> float:
+        p = self.rules_path or self.storage.path.parent / "rules.yaml"
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def reload_config(self) -> None:
+        self._settings = self.storage.get_settings()
+        self.privacy = PrivacyFilter.from_storage(self.storage)
+        mtime = self._rules_file_mtime()
+        if mtime != self._rules_mtime:
+            self.rules = RuleEngine.load(self.rules_path)
+            self._rules_mtime = mtime
+
+    def _check_limit_alerts(self) -> None:
+        if not self._settings.get("desktop_notifications"):
+            return
+        goals = self.storage.list_goals()
+        limits = [g for g in goals if g.get("mode") == "limit" and float(g.get("seconds", 0)) > 0]
+        if not limits:
+            return
+        used = self.storage.collection_seconds("today")
+        now = time.time()
+        for g in limits:
+            cid = int(g["collection_id"])
+            if used.get(g["collection_name"], 0) > float(g["seconds"]):
+                if now - self._notified_limits.get(cid, 0) >= 3600:
+                    self._notified_limits[cid] = now
+                    notify(
+                        "Tracker: daily limit reached",
+                        f"{g['collection_name']} exceeded {int(g['seconds']) // 60} min today",
+                    )
 
     def stop(self) -> None:
         self._stop.set()
@@ -50,7 +91,8 @@ class Tracker:
             self._last_warning = now
             self._log(msg)
 
-    def sample_once(self) -> Event:
+    def sample_once(self) -> Optional[Event]:
+        self.reload_config()
         now = time.time()
         idle_seconds = 0.0
         try:
@@ -58,7 +100,7 @@ class Tracker:
         except Exception:
             idle_seconds = 0.0
 
-        is_idle = idle_seconds >= float(self.config.idle_threshold)
+        is_idle = idle_seconds >= float(self._settings.get("idle_threshold", self.config.idle_threshold))
 
         app = "unknown"
         title = ""
@@ -77,6 +119,10 @@ class Tracker:
             if not is_idle:
                 self._warn_once(f"Active window detection error: {e}")
 
+        if not is_idle:
+            allowed, app, title = self.privacy.apply(app, title)
+            if not allowed:
+                return None
         category = "idle" if is_idle else self.rules.categorize(app, title)
         return Event(
             ts=now,
@@ -84,7 +130,7 @@ class Tracker:
             app=app if not is_idle else "idle",
             title=title if not is_idle else "",
             category=category,
-            seconds=clamp_seconds(self.config.interval),
+            seconds=clamp_seconds(float(self._settings.get("interval", self.config.interval))),
             idle=is_idle,
         )
 
@@ -97,17 +143,20 @@ class Tracker:
             start = time.time()
             try:
                 event = self.sample_once()
-                self.storage.record_event(event)
+                if event is not None:
+                    self.storage.record_event(event)
+                self._check_limit_alerts()
             except Exception as e:
                 self._log(f"Error: {e}")
             elapsed = time.time() - start
-            sleep_for = max(0.2, float(self.config.interval) - elapsed)
+            sleep_for = max(0.2, float(self._settings.get("interval", self.config.interval)) - elapsed)
             self._stop.wait(sleep_for)
         self._log("Tracker stopped.")
 
-    def run_once(self) -> Event:
+    def run_once(self) -> Optional[Event]:
         event = self.sample_once()
-        self.storage.record_event(event)
+        if event is not None:
+            self.storage.record_event(event)
         return event
 
     def _install_signals(self) -> None:

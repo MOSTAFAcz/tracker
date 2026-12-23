@@ -36,6 +36,7 @@
         </label>
         <label class="check"><input type="checkbox" id="liveToggle" checked /> Live</label>
         <button id="refresh" class="btn">Refresh</button>
+        <button id="themeToggle" class="btn btn-secondary" title="Toggle theme">Theme</button>
       </div>
     </header>
 
@@ -51,16 +52,43 @@
         <div class="card-meta" id="rangeMeta">-</div>
       </div>
       <div class="card">
+        <div class="card-label">Top entry</div>
+        <div class="card-value small" id="topEntry">-</div>
+        <div class="card-meta" id="topMeta">-</div>
+      </div>
+      <div class="card">
         <div class="card-label">Right now</div>
         <div class="card-value small" id="nowApp">-</div>
         <div class="card-meta" id="nowMeta">-</div>
       </div>
     </section>
 
+    <section class="panel focus-panel">
+      <div class="panel-head">
+        <h2>Focus session</h2>
+        <span class="muted">Pomodoro timer linked to a collection</span>
+      </div>
+      <div class="focus-row">
+        <label>Collection
+          <select id="focusCollection"><option value="all">General</option></select>
+        </label>
+        <label>Minutes
+          <input id="focusMinutes" type="number" min="1" max="480" value="25" />
+        </label>
+        <button id="focusStart" class="btn">Start focus</button>
+        <button id="focusStop" class="btn btn-secondary">Stop</button>
+        <span id="focusTimer" class="focus-timer">Not running</span>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-head">
         <h2 id="tableTitle">By category</h2>
-        <a id="exportLink" class="link" href="/api/export.csv?since=today">Export CSV</a>
+        <div class="head-actions">
+          <a id="exportLink" class="link" href="/api/export.csv?since=today">CSV</a>
+          <a id="exportJson" class="link" href="/api/report.json?since=today">JSON</a>
+          <a id="exportMd" class="link" href="/api/report.md?since=today">Markdown</a>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -77,6 +105,7 @@
           </tbody>
         </table>
       </div>
+      <div class="os-breakdown" id="osBreakdown"></div>
     </section>
 
     <section class="panel">
@@ -85,6 +114,14 @@
         <span class="muted">Time per category over the selected range</span>
       </div>
       <div id="timeline" class="timeline">Loading...</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Activity heatmap</h2>
+        <span class="muted">Weekday × hour intensity</span>
+      </div>
+      <div id="heatmap" class="heatmap">Loading...</div>
     </section>
 
     <section class="panel">
@@ -136,7 +173,9 @@
     <section class="panel">
       <div class="panel-head">
         <h2>Recent samples</h2>
-        <span class="muted">Latest tracked events</span>
+        <div class="head-actions">
+          <input id="recentSearch" type="search" placeholder="Search apps / titles..." />
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -157,11 +196,48 @@
       </div>
     </section>
 
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Settings &amp; privacy</h2>
+        <span class="muted">Changes apply to the running agent automatically</span>
+      </div>
+      <div class="settings-grid">
+        <label>Interval (s)<input id="setInterval" type="number" min="5" max="86400" /></label>
+        <label>Idle threshold (s)<input id="setIdle" type="number" min="5" max="86400" /></label>
+        <label class="check"><input id="setRedact" type="checkbox" /> Always redact titles</label>
+        <label class="check"><input id="setNotify" type="checkbox" /> Desktop limit alerts</label>
+        <button id="saveSettings" class="btn">Save settings</button>
+        <button id="autostartBtn" class="btn btn-secondary">Autostart: checking...</button>
+      </div>
+      <div class="ignore-block">
+        <h3>Privacy patterns (regex)</h3>
+        <div class="ignore-create">
+          <select id="ignoreKind"><option value="app">App</option><option value="title">Title</option></select>
+          <select id="ignoreAction"><option value="skip">Skip recording</option><option value="redact">Redact</option></select>
+          <input id="ignorePattern" type="text" placeholder="e.g. password|bank" />
+          <button id="addIgnore" class="btn">Add rule</button>
+        </div>
+        <div id="ignoreList" class="ignore-list"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Category rules</h2>
+        <div class="head-actions">
+          <button id="saveRules" class="btn">Save rules</button>
+          <button id="resetRules" class="btn btn-secondary">Reset to default</button>
+        </div>
+      </div>
+      <textarea id="rulesEditor" class="rules-editor" spellcheck="false"></textarea>
+    </section>
+
     <footer class="footer">
       <span>Local-only. Data stored in your tracker SQLite DB.</span>
       <span id="status" class="muted"></span>
     </footer>
   </div>
+  <div id="toasts" class="toasts"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>
