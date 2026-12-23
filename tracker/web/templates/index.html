@@ -1,63 +1,74 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   {% if token %}<meta name="tracker-token" content="{{ token }}" />{% endif %}
-  <title>Tracker Dashboard</title>
+  <title>{{ t.title }}</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
-<body>
+<body data-lang="{{ lang }}">
   <div class="page">
     <header class="header">
       <div>
-        <p class="eyebrow">Local activity tracker</p>
+        <p class="eyebrow">{{ t.eyebrow }}</p>
         <h1>Tracker</h1>
-        <p class="sub">Time spent across operating systems, apps, and collections.</p>
+        <p class="sub">{{ t.sub }}</p>
       </div>
       <div class="controls">
-        <label>Range
+        <label>{{ t.range }}
           <select id="since">
-            <option value="today" selected>Today</option>
-            <option value="24h">Last 24h</option>
-            <option value="week">Last 7 days</option>
-            <option value="month">Last 30 days</option>
-            <option value="all">All time</option>
+            <option value="today" selected>{{ t.today }}</option>
+            <option value="24h">{{ t['24h'] }}</option>
+            <option value="week">{{ t.week }}</option>
+            <option value="month">{{ t.month }}</option>
+            <option value="all">{{ t.all }}</option>
           </select>
         </label>
-        <label>Group by
+        <label>{{ t.group_by }}
           <select id="by">
-            <option value="category" selected>Category</option>
-            <option value="collection">Collection</option>
-            <option value="app">App</option>
-            <option value="os">OS</option>
-            <option value="title">Title</option>
+            <option value="category" selected>{{ t.category }}</option>
+            <option value="collection">{{ t.collection }}</option>
+            <option value="app">{{ t.app }}</option>
+            <option value="os">{{ t.os }}</option>
+            <option value="title">{{ t.title_k }}</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" id="liveToggle" checked /> Live</label>
-        <button id="refresh" class="btn">Refresh</button>
-        <button id="themeToggle" class="btn btn-secondary" title="Toggle theme">Theme</button>
+        <label class="check"><input type="checkbox" id="liveToggle" checked /> {{ t.live }}</label>
+        <button id="refresh" class="btn">{{ t.refresh }}</button>
+        <button id="themeToggle" class="btn btn-secondary" title="{{ t.theme }}">{{ t.theme }}</button>
+        <label>{{ t.language }}
+          <select id="langSelect"><option value="en" {{ 'selected' if lang == 'en' else '' }}>EN</option><option value="cs" {{ 'selected' if lang == 'cs' else '' }}>CS</option></select>
+        </label>
       </div>
     </header>
 
+    <div class="agent-bar" id="agentBar">
+      <span id="agentBadge" class="badge badge-off">{{ t.agent_not_running }}</span>
+      <span id="agentHint" class="muted-inline"></span>
+      <button id="agentStart" class="btn btn-small">{{ t.start_agent }}</button>
+      <button id="agentAutostart" class="btn btn-secondary btn-small">{{ t.install_autostart }}</button>
+      <button id="onboardingOpen" class="btn btn-secondary btn-small">? {{ t.onboarding_title }}</button>
+    </div>
+
     <section class="cards">
       <div class="card">
-        <div class="card-label">Tracked time</div>
+        <div class="card-label">{{ t.tracked_time }}</div>
         <div class="card-value" id="totalTime">-</div>
         <div class="card-meta" id="totalMeta">-</div>
       </div>
       <div class="card">
-        <div class="card-label">Range</div>
-        <div class="card-value small" id="rangeValue">-</div>
-        <div class="card-meta" id="rangeMeta">-</div>
+        <div class="card-label">{{ t.today_vs_yesterday }}</div>
+        <div class="card-value small" id="compareValue">-</div>
+        <div class="card-meta" id="compareMeta">-</div>
       </div>
       <div class="card">
-        <div class="card-label">Top entry</div>
-        <div class="card-value small" id="topEntry">-</div>
-        <div class="card-meta" id="topMeta">-</div>
+        <div class="card-label">{{ t.daily_goal }}</div>
+        <div class="card-value small" id="goalCardValue">-</div>
+        <div class="card-meta" id="goalCardMeta">-</div>
       </div>
       <div class="card">
-        <div class="card-label">Right now</div>
+        <div class="card-label">{{ t.right_now }}</div>
         <div class="card-value small" id="nowApp">-</div>
         <div class="card-meta" id="nowMeta">-</div>
       </div>
@@ -65,39 +76,39 @@
 
     <section class="panel focus-panel">
       <div class="panel-head">
-        <h2>Focus session</h2>
-        <span class="muted">Pomodoro timer linked to a collection</span>
+        <h2>{{ t.focus_session }}</h2>
+        <span class="muted">{{ t.focus_sub }}</span>
       </div>
       <div class="focus-row">
-        <label>Collection
-          <select id="focusCollection"><option value="all">General</option></select>
+        <label>{{ t.collection }}
+          <select id="focusCollection"><option value="all">{{ t.general }}</option></select>
         </label>
-        <label>Minutes
+        <label>{{ t.minutes }}
           <input id="focusMinutes" type="number" min="1" max="480" value="25" />
         </label>
-        <button id="focusStart" class="btn">Start focus</button>
-        <button id="focusStop" class="btn btn-secondary">Stop</button>
-        <span id="focusTimer" class="focus-timer">Not running</span>
+        <button id="focusStart" class="btn">{{ t.start_focus }}</button>
+        <button id="focusStop" class="btn btn-secondary">{{ t.stop }}</button>
+        <span id="focusTimer" class="focus-timer">{{ t.not_running }}</span>
       </div>
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2 id="tableTitle">By category</h2>
+        <h2 id="tableTitle">{{ t.by }} {{ t.category }}</h2>
         <div class="head-actions">
-          <a id="exportLink" class="link" href="/api/export.csv?since=today">CSV</a>
-          <a id="exportJson" class="link" href="/api/report.json?since=today">JSON</a>
-          <a id="exportMd" class="link" href="/api/report.md?since=today">Markdown</a>
+          <a id="exportLink" class="link" href="/api/export.csv?since=today">{{ t.csv }}</a>
+          <a id="exportJson" class="link" href="/api/report.json?since=today">{{ t.json }}</a>
+          <a id="exportMd" class="link" href="/api/report.md?since=today">{{ t.markdown }}</a>
         </div>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Name</th>
-              <th class="num">Time</th>
-              <th class="num">Share</th>
-              <th class="bar-col">Distribution</th>
+              <th>{{ t.name }}</th>
+              <th class="num">{{ t.time }}</th>
+              <th class="num">{{ t.share }}</th>
+              <th class="bar-col">{{ t.distribution }}</th>
             </tr>
           </thead>
           <tbody id="summaryBody">
@@ -110,46 +121,54 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Timeline</h2>
-        <span class="muted">Time per category over the selected range</span>
+        <h2>{{ t.timeline }}</h2>
+        <span class="muted">{{ t.timeline_sub }}</span>
       </div>
       <div id="timeline" class="timeline">Loading...</div>
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Activity heatmap</h2>
-        <span class="muted">Weekday × hour intensity</span>
+        <h2>{{ t.weekly_trend }}</h2>
+        <span class="muted">{{ t.today_vs_yesterday }}</span>
+      </div>
+      <div id="weeklyTrend" class="timeline">Loading...</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>{{ t.heatmap }}</h2>
+        <span class="muted">{{ t.heatmap_sub }}</span>
       </div>
       <div id="heatmap" class="heatmap">Loading...</div>
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Collections</h2>
-        <span class="muted">Tabs like Work, Games, Music, Focus — assign apps and set daily goals/limits</span>
+        <h2>{{ t.collections }}</h2>
+        <span class="muted">{{ t.collections_sub }}</span>
       </div>
       <div class="collections-wrap">
         <div class="collection-create">
-          <input id="newCollectionName" type="text" placeholder="New collection (e.g. Work)" maxlength="60" />
-          <button id="createCollection" class="btn">Add collection</button>
+          <input id="newCollectionName" type="text" placeholder="{{ t.new_collection }}" maxlength="60" />
+          <button id="createCollection" class="btn">{{ t.add_collection }}</button>
         </div>
         <div id="collectionsTabs" class="tabs"></div>
         <div class="assign-row">
-          <label>Assign app
+          <label>{{ t.assign_app }}
             <select id="assignAppSelect"></select>
           </label>
-          <button id="assignAppBtn" class="btn">Assign to selected</button>
-          <button id="unassignAppBtn" class="btn btn-secondary">Unassign</button>
+          <button id="assignAppBtn" class="btn">{{ t.assign_to_selected }}</button>
+          <button id="unassignAppBtn" class="btn btn-secondary">{{ t.unassign }}</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>App</th>
-                <th>Collection</th>
-                <th class="num">Time</th>
-                <th class="num">Action</th>
+                <th>{{ t.app }}</th>
+                <th>{{ t.collection }}</th>
+                <th class="num">{{ t.time }}</th>
+                <th class="num">{{ t.action }}</th>
               </tr>
             </thead>
             <tbody id="appsBody">
@@ -158,12 +177,12 @@
           </table>
         </div>
         <div class="goals-block">
-          <h3>Daily goals &amp; limits</h3>
+          <h3>{{ t.daily_goals }}</h3>
           <div id="goalsList" class="goals-list"></div>
         </div>
         <div class="config-row">
-          <a id="configExport" class="link" href="/api/config/export">Export config (JSON)</a>
-          <label class="file-label">Import config
+          <a id="configExport" class="link" href="/api/config/export">{{ t.export_config }}</a>
+          <label class="file-label">{{ t.import_config }}
             <input id="configImport" type="file" accept="application/json,.json" />
           </label>
         </div>
@@ -172,21 +191,21 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Recent samples</h2>
+        <h2>{{ t.recent_samples }}</h2>
         <div class="head-actions">
-          <input id="recentSearch" type="search" placeholder="Search apps / titles..." />
+          <input id="recentSearch" type="search" placeholder="{{ t.search }}" />
         </div>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Time</th>
-              <th>OS</th>
-              <th>App</th>
-              <th>Category</th>
-              <th>Title</th>
-              <th class="num">Dur.</th>
+              <th>{{ t.time }}</th>
+              <th>{{ t.os }}</th>
+              <th>{{ t.app }}</th>
+              <th>{{ t.category }}</th>
+              <th>{{ t.title_k }}</th>
+              <th class="num">{{ t.time }}</th>
             </tr>
           </thead>
           <tbody id="recentBody">
@@ -198,24 +217,24 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Settings &amp; privacy</h2>
-        <span class="muted">Changes apply to the running agent automatically</span>
+        <h2>{{ t.settings_privacy }}</h2>
+        <span class="muted">{{ t.settings_sub }}</span>
       </div>
       <div class="settings-grid">
-        <label>Interval (s)<input id="setInterval" type="number" min="5" max="86400" /></label>
-        <label>Idle threshold (s)<input id="setIdle" type="number" min="5" max="86400" /></label>
-        <label class="check"><input id="setRedact" type="checkbox" /> Always redact titles</label>
-        <label class="check"><input id="setNotify" type="checkbox" /> Desktop limit alerts</label>
-        <button id="saveSettings" class="btn">Save settings</button>
-        <button id="autostartBtn" class="btn btn-secondary">Autostart: checking...</button>
+        <label>{{ t.interval_s }}<input id="setInterval" type="number" min="5" max="86400" /></label>
+        <label>{{ t.idle_s }}<input id="setIdle" type="number" min="5" max="86400" /></label>
+        <label class="check"><input id="setRedact" type="checkbox" /> {{ t.always_redact }}</label>
+        <label class="check"><input id="setNotify" type="checkbox" /> {{ t.desktop_alerts }}</label>
+        <button id="saveSettings" class="btn">{{ t.save_settings }}</button>
+        <button id="autostartBtn" class="btn btn-secondary">{{ t.autostart }}</button>
       </div>
       <div class="ignore-block">
-        <h3>Privacy patterns (regex)</h3>
+        <h3>{{ t.privacy_patterns }}</h3>
         <div class="ignore-create">
-          <select id="ignoreKind"><option value="app">App</option><option value="title">Title</option></select>
-          <select id="ignoreAction"><option value="skip">Skip recording</option><option value="redact">Redact</option></select>
+          <select id="ignoreKind"><option value="app">{{ t.app }}</option><option value="title">{{ t.title_k }}</option></select>
+          <select id="ignoreAction"><option value="skip">Skip</option><option value="redact">Redact</option></select>
           <input id="ignorePattern" type="text" placeholder="e.g. password|bank" />
-          <button id="addIgnore" class="btn">Add rule</button>
+          <button id="addIgnore" class="btn">{{ t.add_collection }}</button>
         </div>
         <div id="ignoreList" class="ignore-list"></div>
       </div>
@@ -223,20 +242,40 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2>Category rules</h2>
+        <h2>{{ t.category_rules }}</h2>
         <div class="head-actions">
-          <button id="saveRules" class="btn">Save rules</button>
-          <button id="resetRules" class="btn btn-secondary">Reset to default</button>
+          <button id="saveRules" class="btn">{{ t.save_rules }}</button>
+          <button id="resetRules" class="btn btn-secondary">{{ t.reset_default }}</button>
         </div>
       </div>
       <textarea id="rulesEditor" class="rules-editor" spellcheck="false"></textarea>
     </section>
 
     <footer class="footer">
-      <span>Local-only. Data stored in your tracker SQLite DB.</span>
-      <span id="status" class="muted"></span>
+      <span>{{ t.local_only }}</span>
+      <span id="status" class="muted">{{ t.shortcuts }}</span>
     </footer>
   </div>
+
+  <div id="onboardingModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>{{ t.onboarding_title }}</h2>
+        <button id="onboardingClose" class="small-btn">×</button>
+      </div>
+      <p class="muted">{{ t.onboarding_sub }}</p>
+      <h3>{{ t.onboarding_step1 }}</h3>
+      <div id="onboardCollections" class="onboard-collections"></div>
+      <h3>{{ t.onboarding_step2 }}</h3>
+      <div id="onboardApps" class="onboard-apps"></div>
+      <h3>{{ t.onboarding_step3 }}</h3>
+      <label class="check"><input id="onboardAutostart" type="checkbox" checked /> {{ t.install_autostart }}</label>
+      <div class="modal-actions">
+        <button id="onboardingFinish" class="btn">{{ t.onboarding_finish }}</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toasts" class="toasts"></div>
   <script src="/static/app.js"></script>
 </body>

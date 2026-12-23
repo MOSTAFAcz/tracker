@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from .i18n import bundle
 from .report import fmt_duration, fmt_dt
 from .storage import Storage
 from .util import default_db_path
@@ -38,7 +39,86 @@ def create_app(db_path: Optional[Path] = None, token: Optional[str] = None):
 
     @app.get("/")
     def index():
-        return render_template("index.html", token=token)
+        st = get_storage()
+        try:
+            lang = st.get_settings().get("language", "en")
+        finally:
+            st.close()
+        return render_template("index.html", token=token, lang=lang, t=bundle(lang))
+
+    @app.get("/api/i18n")
+    def api_i18n():
+        lang = request.args.get("lang", "en")
+        return jsonify({"ok": True, "lang": lang, "t": bundle(lang)})
+
+    @app.get("/api/compare")
+    def api_compare():
+        st = get_storage()
+        try:
+            return jsonify({
+                "ok": True,
+                "today_vs_yesterday": st.today_vs_yesterday(),
+                "weekly_trend": st.weekly_trend(),
+                "total_seconds": st.totals(since="today")["seconds"],
+            })
+        finally:
+            st.close()
+
+    @app.get("/api/agent")
+    def api_agent():
+        from .autostart import autostart_status
+
+        st = get_storage()
+        try:
+            last = st.recent(limit=1)
+        finally:
+            st.close()
+        last = last[0] if last else None
+        alive = bool(last and (time.time() - float(last.get("ts") or 0)) <= 30)
+        return jsonify({"ok": True, "running": alive, "last_ts": last.get("ts") if last else None, "autostart": autostart_status()})
+
+    @app.post("/api/agent/start")
+    def api_agent_start():
+        import subprocess
+        import sys
+
+        try:
+            cmd = [sys.executable, "-m", "tracker", "run", "--quiet"]
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                cwd=str(Path(__file__).resolve().parent.parent),
+            )
+            return jsonify({"ok": True, "pid": proc.pid})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+
+    @app.post("/api/onboarding")
+    def api_onboarding():
+        from .autostart import install_autostart
+
+        payload = request.get_json(silent=True) or {}
+        st = get_storage(readonly=False)
+        try:
+            for app, cid in (payload.get("assignments") or {}).items():
+                try:
+                    st.assign_app(str(app), int(cid))
+                except ValueError:
+                    continue
+            st.set_setting("onboarded", True)
+            if payload.get("language"):
+                st.set_setting("language", str(payload["language"]))
+            interval = st.get_settings()["interval"]
+            idle = st.get_settings()["idle_threshold"]
+            msg = install_autostart(interval=interval, idle_threshold=idle) if payload.get("autostart") else None
+            return jsonify({"ok": True, "autostart": msg})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        finally:
+            st.close()
 
     @app.get("/api/live")
     def api_live():

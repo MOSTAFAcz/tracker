@@ -66,7 +66,45 @@ def build_parser() -> argparse.ArgumentParser:
     imp = cfg_sub.add_parser("import", help="Import config from a JSON file")
     imp.add_argument("source", help="Path to config JSON (or - for stdin)")
 
+    qs = sub.add_parser("quickstart", help="One-command setup: DB, default collections, autostart, dashboard")
+    qs.add_argument("--no-browser", action="store_true", help="Do not open the dashboard in a browser")
+    qs.add_argument("--no-autostart", action="store_true", help="Skip installing autostart")
+    qs.add_argument("--port", type=int, default=8787)
+
     return p
+
+
+def cmd_quickstart(args: argparse.Namespace) -> int:
+    import subprocess
+    import sys
+    import webbrowser
+
+    from .webapp import create_app
+
+    db = Path(args.db)
+    st = Storage(db)
+    try:
+        created = st.seed_default_collections()
+        if created:
+            print(f"Created collections: {', '.join(created)}")
+        settings = st.get_settings()
+        if not settings.get("onboarded"):
+            st.set_setting("onboarded", True)
+    finally:
+        st.close()
+
+    if not args.no_autostart:
+        print(install_autostart(interval=60, idle_threshold=settings["idle_threshold"]))
+
+    print(f"Starting dashboard at http://127.0.0.1:{args.port} ...")
+    if not args.no_browser:
+        try:
+            webbrowser.open(f"http://127.0.0.1:{args.port}")
+        except Exception:
+            pass
+    app = create_app(db_path=db, token=os.environ.get("TRACKER_TOKEN"))
+    app.run(host="127.0.0.1", port=args.port, debug=False)
+    return 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -221,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_doctor(args)
     if args.cmd == "config":
         return cmd_config(args)
+    if args.cmd == "quickstart":
+        return cmd_quickstart(args)
     parser.print_help()
     return 1
 
