@@ -325,6 +325,9 @@ class Storage:
             raise ValueError("Collection name is required")
         now = time.time()
         with self._lock, self._conn:
+            existing = self._conn.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()
+            if existing:
+                raise ValueError("Collection already exists")
             cur = self._conn.execute(
                 "INSERT INTO collections(name, created_at) VALUES (?, ?)",
                 (name, now),
@@ -551,6 +554,8 @@ class Storage:
             "redact_titles": False,
             "desktop_notifications": False,
             "theme": "light",
+            "language": "en",
+            "onboarded": False,
         }
         with self._lock:
             rows = self._conn.execute("SELECT key, value FROM meta WHERE key LIKE 'setting.%'").fetchall()
@@ -562,22 +567,24 @@ class Storage:
                     defaults[key] = int(float(raw))
                 except (TypeError, ValueError):
                     pass
-            elif key in ("redact_titles", "desktop_notifications"):
+            elif key in ("redact_titles", "desktop_notifications", "onboarded"):
                 defaults[key] = str(raw).lower() in ("1", "true", "yes", "on")
             else:
                 defaults[key] = raw
         return defaults
 
     def set_setting(self, key: str, value: Any) -> None:
-        allowed = {"interval", "idle_threshold", "redact_titles", "desktop_notifications", "theme"}
+        allowed = {"interval", "idle_threshold", "redact_titles", "desktop_notifications", "theme", "language", "onboarded"}
         if key not in allowed:
             raise ValueError(f"Unknown setting: {key}")
         if key in ("interval", "idle_threshold"):
             val = str(int(max(5, min(86400, float(value)))))
-        elif key in ("redact_titles", "desktop_notifications"):
+        elif key in ("redact_titles", "desktop_notifications", "onboarded"):
             val = "1" if str(value).lower() in ("1", "true", "yes", "on") else "0"
-        else:
+        elif key == "theme":
             val = "dark" if str(value).lower() == "dark" else "light"
+        else:
+            val = "cs" if str(value).lower().startswith("cs") else "en"
         with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -722,3 +729,36 @@ class Storage:
             "settings": self.get_settings(),
             "ignore_patterns": self.list_ignore_patterns(),
         }
+
+    def day_bounds(self, days_ago: int = 0) -> tuple[float, float]:
+        lt = time.localtime()
+        start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - days_ago, 0, 0, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst))
+        return start, start + 24 * 3600
+
+    def today_vs_yesterday(self) -> dict[str, float]:
+        t0, t1 = self.day_bounds(0)
+        y0, y1 = self.day_bounds(1)
+        with self._lock:
+            a = self._conn.execute("SELECT COALESCE(SUM(seconds),0) AS s FROM events WHERE idle=0 AND ts>=? AND ts<?", (t0, t1)).fetchone()
+            b = self._conn.execute("SELECT COALESCE(SUM(seconds),0) AS s FROM events WHERE idle=0 AND ts>=? AND ts<?", (y0, y1)).fetchone()
+        return {"today": float(a["s"] or 0), "yesterday": float(b["s"] or 0)}
+
+    def weekly_trend(self) -> list[dict[str, Any]]:
+        out = []
+        for d in range(6, -1, -1):
+            start, end = self.day_bounds(d)
+            with self._lock:
+                r = self._conn.execute("SELECT COALESCE(SUM(seconds),0) AS s FROM events WHERE idle=0 AND ts>=? AND ts<?", (start, end)).fetchone()
+            out.append({"ts": start, "seconds": float(r["s"] or 0)})
+        return out
+
+    def seed_default_collections(self) -> list[str]:
+        names = ["Práce", "Hry", "Hudba", "Soustředění"]
+        created = []
+        for name in names:
+            try:
+                self.create_collection(name)
+                created.append(name)
+            except ValueError:
+                pass
+        return created
