@@ -134,3 +134,24 @@ tr:last-child td { border-bottom: none; }
 }
 .small-btn:hover { color: var(--ink); border-color: #bbb; }
 .muted-inline { color: var(--muted); font-size: 13px; }
+
+.check { flex-direction: row; align-items: center; gap: 6px; height: 38px; }
+.check input { accent-color: var(--accent); }
+.timeline { display: flex; align-items: flex-end; gap: 3px; height: 120px; padding: 12px 18px 16px; overflow-x: auto; }
+.tl-bar { flex: 1; min-width: 6px; max-width: 40px; background: var(--accent); border-radius: 4px 4px 0 0; opacity: 0.85; min-height: 2px; position: relative; }
+.tl-bar:hover { opacity: 1; }
+.timeline .muted { align-self: center; }
+.goals-block { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.goals-block h3 { margin: 0 0 10px; font-size: 15px; }
+.goals-list { display: flex; flex-direction: column; gap: 10px; }
+.goal-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.goal-row .goal-name { min-width: 120px; font-weight: 600; }
+.goal-row select, .goal-row input { height: 32px; border-radius: 8px; border: 1px solid var(--line); padding: 0 8px; font: inherit; font-size: 13px; background: #fff; }
+.goal-row input[type=number] { width: 90px; }
+.goal-row .goal-progress { flex: 1; min-width: 140px; }
+.goal-status { font-size: 12px; font-weight: 700; }
+.goal-status.over { color: #c0392b; }
+.goal-status.ok { color: var(--accent); }
+.config-row { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.file-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
+.file-label input { font-size: 12px; }

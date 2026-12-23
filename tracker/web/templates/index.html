@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  {% if token %}<meta name="tracker-token" content="{{ token }}" />{% endif %}
   <title>Tracker Dashboard</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
@@ -12,7 +13,7 @@
       <div>
         <p class="eyebrow">Local activity tracker</p>
         <h1>Tracker</h1>
-        <p class="sub">Time spent across operating systems, apps, and categories.</p>
+        <p class="sub">Time spent across operating systems, apps, and collections.</p>
       </div>
       <div class="controls">
         <label>Range
@@ -33,6 +34,7 @@
             <option value="title">Title</option>
           </select>
         </label>
+        <label class="check"><input type="checkbox" id="liveToggle" checked /> Live</label>
         <button id="refresh" class="btn">Refresh</button>
       </div>
     </header>
@@ -49,9 +51,9 @@
         <div class="card-meta" id="rangeMeta">-</div>
       </div>
       <div class="card">
-        <div class="card-label">Top entry</div>
-        <div class="card-value small" id="topEntry">-</div>
-        <div class="card-meta" id="topMeta">-</div>
+        <div class="card-label">Right now</div>
+        <div class="card-value small" id="nowApp">-</div>
+        <div class="card-meta" id="nowMeta">-</div>
       </div>
     </section>
 
@@ -79,8 +81,16 @@
 
     <section class="panel">
       <div class="panel-head">
+        <h2>Timeline</h2>
+        <span class="muted">Time per category over the selected range</span>
+      </div>
+      <div id="timeline" class="timeline">Loading...</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
         <h2>Collections</h2>
-        <span class="muted">Group apps into tabs like Work, Games, Music, Focus</span>
+        <span class="muted">Tabs like Work, Games, Music, Focus — assign apps and set daily goals/limits</span>
       </div>
       <div class="collections-wrap">
         <div class="collection-create">
@@ -109,6 +119,16 @@
               <tr><td colspan="4" class="muted">Loading...</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="goals-block">
+          <h3>Daily goals &amp; limits</h3>
+          <div id="goalsList" class="goals-list"></div>
+        </div>
+        <div class="config-row">
+          <a id="configExport" class="link" href="/api/config/export">Export config (JSON)</a>
+          <label class="file-label">Import config
+            <input id="configImport" type="file" accept="application/json,.json" />
+          </label>
         </div>
       </div>
     </section>

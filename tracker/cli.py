@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8787)
     web.add_argument("--debug", action="store_true")
+    web.add_argument("--token", default=None, help="Optional auth token for the web UI/API (or set TRACKER_TOKEN)")
 
     merge = sub.add_parser("merge", help="Merge events from another tracker DB into this one")
     merge.add_argument("source", help="Source DB path to merge from")
@@ -51,6 +54,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     info = sub.add_parser("info", help="Show environment and paths")
     info.add_argument("--rules", default=str(default_rules_path()))
+
+    doctor = sub.add_parser("doctor", help="Check environment, backend, permissions and DB")
+    doctor.add_argument("--rules", default=str(default_rules_path()))
+
+    cfg = sub.add_parser("config", help="Export/import collections, assignments and goals")
+    cfg_sub = cfg.add_subparsers(dest="cfg_cmd", required=True)
+    cfg_sub.add_parser("export", help="Print config as JSON")
+    imp = cfg_sub.add_parser("import", help="Import config from a JSON file")
+    imp.add_argument("source", help="Path to config JSON (or - for stdin)")
 
     return p
 
@@ -99,7 +111,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 def cmd_web(args: argparse.Namespace) -> int:
     from .webapp import create_app
 
-    app = create_app(db_path=Path(args.db))
+    app = create_app(db_path=Path(args.db), token=args.token or os.environ.get("TRACKER_TOKEN"))
     print(f"Tracker dashboard: http://{args.host}:{args.port}  (db: {args.db})")
     app.run(host=args.host, port=args.port, debug=bool(args.debug))
     return 0
@@ -126,6 +138,32 @@ def cmd_autostart(args: argparse.Namespace) -> int:
         print(autostart_status())
         return 0
     return 1
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from .doctor import run_doctor
+
+    return run_doctor(Path(args.db), Path(args.rules))
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    st = Storage(Path(args.db))
+    try:
+        if args.cfg_cmd == "export":
+            print(json.dumps(st.config_export(), indent=2, ensure_ascii=False))
+            return 0
+        if args.cfg_cmd == "import":
+            if args.source == "-":
+                data = json.load(sys.stdin)
+            else:
+                data = json.loads(Path(args.source).read_text(encoding="utf-8"))
+            cfg = data.get("config", data) if isinstance(data, dict) else data
+            result = st.config_import(cfg)
+            print(f"Imported: {result}")
+            return 0
+        return 1
+    finally:
+        st.close()
 
 
 def cmd_info(args: argparse.Namespace) -> int:
@@ -156,6 +194,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_autostart(args)
     if args.cmd == "info":
         return cmd_info(args)
+    if args.cmd == "doctor":
+        return cmd_doctor(args)
+    if args.cmd == "config":
+        return cmd_config(args)
     parser.print_help()
     return 1
 

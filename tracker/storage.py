@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS app_assignments (
     FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_app_assignments_collection ON app_assignments(collection_id);
+
+CREATE TABLE IF NOT EXISTS collection_goals (
+    collection_id INTEGER PRIMARY KEY,
+    mode TEXT NOT NULL DEFAULT 'limit',
+    seconds INTEGER NOT NULL,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
+);
 """
 
 
@@ -376,3 +384,133 @@ class Storage:
         with self._lock:
             rows = self._conn.execute(q, params).fetchall()
         return [dict(r) for r in rows]
+
+    def set_goal(self, collection_id: int, mode: str, seconds: float) -> None:
+        mode = (mode or "limit").strip().lower()
+        if mode not in ("limit", "target"):
+            raise ValueError("Goal mode must be 'limit' or 'target'")
+        seconds = int(max(0, min(24 * 3600, float(seconds))))
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT id FROM collections WHERE id = ?", (int(collection_id),)).fetchone()
+            if not row:
+                raise ValueError("Collection not found")
+            self._conn.execute(
+                """
+                INSERT INTO collection_goals(collection_id, mode, seconds, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(collection_id) DO UPDATE SET mode=excluded.mode, seconds=excluded.seconds, updated_at=excluded.updated_at
+                """,
+                (int(collection_id), mode, seconds, time.time()),
+            )
+
+    def delete_goal(self, collection_id: int) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM collection_goals WHERE collection_id = ?", (int(collection_id),))
+
+    def list_goals(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT g.collection_id, c.name AS collection_name, g.mode, g.seconds, g.updated_at
+                FROM collection_goals g
+                JOIN collections c ON c.id = g.collection_id
+                ORDER BY c.name ASC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def collection_seconds(self, since: Optional[str] = "today") -> dict[str, float]:
+        where = ["e.idle = 0"]
+        params: list[Any] = []
+        since_ts = self._since_ts(since)
+        if since_ts is not None:
+            where.append("e.ts >= ?")
+            params.append(since_ts)
+        where_sql = " AND ".join(where)
+        q = f"""
+            SELECT COALESCE(c.name, '(unassigned)') AS key, SUM(e.seconds) AS seconds
+            FROM events e
+            LEFT JOIN app_assignments a ON a.app = e.app
+            LEFT JOIN collections c ON c.id = a.collection_id
+            WHERE {where_sql}
+            GROUP BY key
+        """
+        with self._lock:
+            rows = self._conn.execute(q, params).fetchall()
+        return {str(r["key"]): float(r["seconds"] or 0) for r in rows}
+
+    def config_export(self) -> dict[str, Any]:
+        return {
+            "version": 1,
+            "collections": self.list_collections(),
+            "assignments": self.list_assignments(),
+            "goals": self.list_goals(),
+        }
+
+    def config_import(self, data: dict[str, Any]) -> dict[str, int]:
+        if not isinstance(data, dict):
+            raise ValueError("Invalid config")
+        collections = data.get("collections") or []
+        assignments = data.get("assignments") or []
+        goals = data.get("goals") or []
+        n_col = n_app = n_goal = 0
+        id_map: dict[int, int] = {}
+        with self._lock, self._conn:
+            for c in collections:
+                name = sanitize_text(str(c.get("name", "")), 60)
+                if not name:
+                    continue
+                existing = self._conn.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()
+                if existing:
+                    cid = int(existing["id"])
+                else:
+                    cur = self._conn.execute("INSERT INTO collections(name, created_at) VALUES (?, ?)", (name, time.time()))
+                    cid = int(cur.lastrowid)
+                    n_col += 1
+                if c.get("id") is not None:
+                    id_map[int(c["id"])] = cid
+            for a in assignments:
+                app = sanitize_text(str(a.get("app", "")), 200)
+                old_cid = a.get("collection_id")
+                cid = id_map.get(int(old_cid)) if old_cid is not None else None
+                if cid is None:
+                    cname = a.get("collection_name")
+                    if cname:
+                        row = self._conn.execute("SELECT id FROM collections WHERE name = ?", (sanitize_text(str(cname), 60),)).fetchone()
+                        cid = int(row["id"]) if row else None
+                if not app or cid is None:
+                    continue
+                self._conn.execute(
+                    """
+                    INSERT INTO app_assignments(app, collection_id, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(app) DO UPDATE SET collection_id=excluded.collection_id, updated_at=excluded.updated_at
+                    """,
+                    (app, cid, time.time()),
+                )
+                n_app += 1
+            for g in goals:
+                old_cid = g.get("collection_id")
+                cid = id_map.get(int(old_cid)) if old_cid is not None else None
+                if cid is None and g.get("collection_name"):
+                    row = self._conn.execute("SELECT id FROM collections WHERE name = ?", (sanitize_text(str(g["collection_name"]), 60),)).fetchone()
+                    cid = int(row["id"]) if row else None
+                mode = str(g.get("mode", "limit")).lower()
+                if mode not in ("limit", "target"):
+                    mode = "limit"
+                try:
+                    secs = int(max(0, min(24 * 3600, float(g.get("seconds", 0)))))
+                except (TypeError, ValueError):
+                    continue
+                if cid is None:
+                    continue
+                self._conn.execute(
+                    """
+                    INSERT INTO collection_goals(collection_id, mode, seconds, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(collection_id) DO UPDATE SET mode=excluded.mode, seconds=excluded.seconds, updated_at=excluded.updated_at
+                    """,
+                    (cid, mode, secs, time.time()),
+                )
+                n_goal += 1
+        return {"collections": n_col, "assignments": n_app, "goals": n_goal}
