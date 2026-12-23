@@ -27,6 +27,7 @@
         <label>Group by
           <select id="by">
             <option value="category" selected>Category</option>
+            <option value="collection">Collection</option>
             <option value="app">App</option>
             <option value="os">OS</option>
             <option value="title">Title</option>
@@ -73,6 +74,42 @@
             <tr><td colspan="4" class="muted">Loading...</td></tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Collections</h2>
+        <span class="muted">Group apps into tabs like Work, Games, Music, Focus</span>
+      </div>
+      <div class="collections-wrap">
+        <div class="collection-create">
+          <input id="newCollectionName" type="text" placeholder="New collection (e.g. Work)" maxlength="60" />
+          <button id="createCollection" class="btn">Add collection</button>
+        </div>
+        <div id="collectionsTabs" class="tabs"></div>
+        <div class="assign-row">
+          <label>Assign app
+            <select id="assignAppSelect"></select>
+          </label>
+          <button id="assignAppBtn" class="btn">Assign to selected</button>
+          <button id="unassignAppBtn" class="btn btn-secondary">Unassign</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>App</th>
+                <th>Collection</th>
+                <th class="num">Time</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="appsBody">
+              <tr><td colspan="4" class="muted">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
