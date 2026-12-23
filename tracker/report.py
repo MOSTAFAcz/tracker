@@ -65,3 +65,47 @@ def export_csv(storage: Storage, since: Optional[str] = None, os_name: Optional[
         item["datetime"] = fmt_dt(r.get("ts"))
         w.writerow(item)
     return buf.getvalue()
+
+
+def json_report(storage: Storage, by: str = "category", since: Optional[str] = "week", os_name: Optional[str] = None) -> dict[str, Any]:
+    totals = storage.totals(since=since, os_name=os_name)
+    rows = storage.summary(by=by, since=since, os_name=os_name)
+    timeline = storage.timeline(since=since, os_name=os_name)
+    heatmap = storage.heatmap(since=since)
+    return {
+        "since": since,
+        "by": by,
+        "os": os_name,
+        "totals": totals,
+        "rows": rows,
+        "timeline": timeline,
+        "heatmap": heatmap,
+        "collections": storage.collection_seconds(since=since),
+        "goals": storage.list_goals(),
+    }
+
+
+def markdown_report(storage: Storage, since: Optional[str] = "week", by: str = "category", os_name: Optional[str] = None) -> str:
+    totals = storage.totals(since=since, os_name=os_name)
+    lines = [
+        f"# Tracker report ({since or 'all time'})",
+        "",
+        f"Total tracked: **{fmt_duration(totals['seconds'])}** ({totals['samples']} samples)",
+        "",
+        f"## By {by}",
+        "",
+        "| Key | Time | Share | Samples |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    rows = storage.summary(by=by, since=since, os_name=os_name)
+    total = totals["seconds"] or sum(r["seconds"] for r in rows) or 1.0
+    for r in rows:
+        share = (r["seconds"] / total) * 100.0
+        lines.append(f"| {r['key']} | {fmt_duration(r['seconds'])} | {share:.1f}% | {r['samples']} |")
+    os_rows = storage.summary(by="os", since=since, os_name=os_name)
+    if os_rows:
+        lines.extend(["", "## By OS", "", "| OS | Time |", "| --- | ---: |"])
+        for r in os_rows:
+            lines.append(f"| {r['key']} | {fmt_duration(r['seconds'])} |")
+    lines.append("")
+    return "\n".join(lines)

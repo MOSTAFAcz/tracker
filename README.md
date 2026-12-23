@@ -60,6 +60,9 @@ tracker report --since week --by app
 tracker report --since month --by os
 tracker report --since today --by title
 tracker report --since week --by collection
+tracker report --since week --format md --out summary.md
+tracker report --since week --format json
+tracker report --digest  # weekly Markdown digest in your data dir
 ```
 
 CSV export:
@@ -104,6 +107,18 @@ Collections, app assignments, and daily goals/limits can be backed up and restor
 tracker config export > config.json
 tracker config import config.json
 ```
+
+## Privacy, focus & settings
+
+The dashboard includes a **Settings & privacy** panel (sampling interval, idle threshold, always-redact titles, desktop limit alerts, autostart toggle) and a regex **ignore list** (skip recording or redact app/title). Changes are picked up by a running agent automatically.
+
+- **Focus sessions**: start a Pomodoro timer linked to a collection; active tracking time during the session is recorded in history.
+- **Toasts & desktop alerts**: exceeding a daily collection limit triggers an in-browser toast (and optional `notify-send`/macOS/Windows notification).
+- **Visuals**: timeline, weekday×hour heatmap, per-OS breakdown, searchable recent samples.
+- **Category rules editor**: edit `rules.yaml` in the browser and save or reset to default; the agent reloads it automatically.
+- **Reports**: JSON / Markdown exports and CSV, plus `--digest` for a weekly Markdown digest.
+
+Browser notifications need permission; enable "Desktop limit alerts" in settings to request it.
 
 ## Diagnostics
 

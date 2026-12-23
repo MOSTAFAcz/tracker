@@ -9,7 +9,7 @@ from pathlib import Path
 from . import __version__
 from .autostart import autostart_status, install_autostart, uninstall_autostart
 from .core import Tracker, TrackerConfig
-from .report import export_csv, print_summary
+from .report import export_csv, json_report, markdown_report, print_summary
 from .storage import Storage
 from .util import data_dir, default_db_path, default_rules_path, detect_os
 
@@ -32,8 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--by", choices=["app", "os", "category", "title", "collection"], default="category", help="Group by")
     rep.add_argument("--since", default="today", help="Range: today, 24h, week, month, Nd, Nh, all")
     rep.add_argument("--os", dest="os_name", default=None, help="Filter by OS (linux/windows/macos)")
+    rep.add_argument("--format", choices=["table", "csv", "json", "md"], default="table", help="Output format")
     rep.add_argument("--csv", action="store_true", help="Export CSV to stdout instead of table")
-    rep.add_argument("--out", default=None, help="Write CSV to file (implies --csv)")
+    rep.add_argument("--out", default=None, help="Write report to file (format inferred from extension)")
+    rep.add_argument("--digest", action="store_true", help="Write weekly Markdown digest to the data dir")
 
     web = sub.add_parser("web", help="Run local web dashboard")
     web.add_argument("--host", default="127.0.0.1")
@@ -80,7 +82,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         if args.once:
             e = t.run_once()
             if not args.quiet:
-                print(f"sampled: os={e.os_name} app={e.app} category={e.category} idle={e.idle} title={e.title[:80]}")
+                if e is None:
+                    print("skipped by privacy rule")
+                else:
+                    print(f"sampled: os={e.os_name} app={e.app} category={e.category} idle={e.idle} title={e.title[:80]}")
             return 0
         t.run_forever()
     finally:
@@ -94,15 +99,33 @@ def cmd_report(args: argparse.Namespace) -> int:
         since = args.since
         if since == "all":
             since = None
-        if args.csv or args.out:
-            text = export_csv(st, since=since, os_name=args.os_name)
-            if args.out:
-                Path(args.out).write_text(text, encoding="utf-8")
-                print(f"Wrote CSV: {args.out}")
-            else:
-                sys.stdout.write(text)
+        fmt = args.format
+        if args.csv:
+            fmt = "csv"
+        if args.out and fmt == "table":
+            ext = Path(args.out).suffix.lower()
+            fmt = {".csv": "csv", ".json": "json", ".md": "md", ".markdown": "md"}.get(ext, "table")
+        if args.digest:
+            text = markdown_report(st, since="week", by=args.by, os_name=args.os_name)
+            out = data_dir() / "weekly-digest.md"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(text, encoding="utf-8")
+            print(f"Wrote weekly digest: {out}")
             return 0
-        print_summary(st, by=args.by, since=since, os_name=args.os_name)
+        if fmt == "csv":
+            text = export_csv(st, since=since, os_name=args.os_name)
+        elif fmt == "json":
+            text = json.dumps(json_report(st, by=args.by, since=since, os_name=args.os_name), indent=2, ensure_ascii=False)
+        elif fmt == "md":
+            text = markdown_report(st, since=since, by=args.by, os_name=args.os_name)
+        else:
+            print_summary(st, by=args.by, since=since, os_name=args.os_name)
+            return 0
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"Wrote {fmt.upper()}: {args.out}")
+        else:
+            sys.stdout.write(text)
         return 0
     finally:
         st.close()
