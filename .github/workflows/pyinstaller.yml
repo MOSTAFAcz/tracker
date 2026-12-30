@@ -1,0 +1,119 @@
+name: Build PyInstaller Binaries
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build Linux binary
+        run: |
+          rm -rf build dist
+          pyinstaller --name tracker --onefile --windowed \
+            --add-data "rules.default.yaml:." \
+            --add-data "tracker/web/templates:tracker/web/templates" \
+            --add-data "tracker/web/static:tracker/web/static" \
+            --hidden-import tracker \
+            --hidden-import tracker.backends \
+            --hidden-import flask \
+            --hidden-import psutil \
+            --hidden-import tracker._run \
+            --hidden-import tracker.cli \
+            --hidden-import tracker.core \
+            --hidden-import tracker.web \
+            --hidden-import tracker.rules \
+            --hidden-import tracker.doctor \
+            --hidden-import tracker.notifier \
+            --hidden-import tracker.privacy \
+            --hidden-import tracker.i18n \
+            --collect-data flask \
+            --collect-data psutil \
+            tracker/_run.py
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-linux
+          path: dist/tracker
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build Windows binary
+        run: |
+          rm -rf build dist
+          pyinstaller --name tracker --onefile --windowed \
+            --add-data "rules.default.yaml:." \
+            --add-data "tracker/web/templates:tracker/web/templates" \
+            --add-data "tracker/web/static:tracker/web/static" \
+            --hidden-import tracker \
+            --hidden-import tracker.backends \
+            --hidden-import flask \
+            --hidden-import psutil \
+            --hidden-import tracker._run \
+            --hidden-import tracker.cli \
+            --hidden-import tracker.core \
+            --hidden-import tracker.web \
+            --hidden-import tracker.rules \
+            --hidden-import tracker.doctor \
+            --hidden-import tracker.notifier \
+            --hidden-import tracker.privacy \
+            --hidden-import tracker.i18n \
+            --collect-data flask \
+            --collect-data psutil \
+            tracker/_run.py
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-windows
+          path: dist/tracker.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build macOS binary
+        run: |
+          rm -rf build dist
+          pyinstaller --name tracker --onefile --windowed \
+            --add-data "rules.default.yaml:." \
+            --add-data "tracker/web/templates:tracker/web/templates" \
+            --add-data "tracker/web/static:tracker/web/static" \
+            --hidden-import tracker \
+            --hidden-import tracker.backends \
+            --hidden-import flask \
+            --hidden-import psutil \
+            --hidden-import tracker._run \
+            --hidden-import tracker.cli \
+            --hidden-import tracker.core \
+            --hidden-import tracker.web \
+            --hidden-import tracker.rules \
+            --hidden-import tracker.doctor \
+            --hidden-import tracker.notifier \
+            --hidden-import tracker.privacy \
+            --hidden-import tracker.i18n \
+            --collect-data flask \
+            --collect-data psutil \
+            tracker/_run.py
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-macos
+          path: dist/tracker

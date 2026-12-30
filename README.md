@@ -1,158 +1,100 @@
 # Tracker
 
-A small local tool that tracks **how much time you spend on each OS, in which apps, and on which kinds of activities**.
+**Local, private time tracker for Windows, macOS, and Linux.**  
+Tracks how much time you spend per OS, per app, and per activity category — stored in local SQLite, no cloud, no telemetry.
 
-- runs as a small agent on **Windows / macOS / Linux** (X11 and Wayland)
-- samples the active app, window title, and idle time every few seconds
-- stores data locally in **SQLite**
-- provides a **CLI report** and a simple **web dashboard**
-- supports `merge` for multiple databases (useful when each OS keeps its own DB in a shared/synced folder)
+<p>
+  <a href="https://github.com/MOSTAFAcz/tracker/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/MOSTAFAcz/tracker/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-2ea44f">
+  <img alt="Privacy" src="https://img.shields.io/badge/privacy-local--only-7aa2f7">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555">
+</p>
 
-> Project goal: a simple, small, extensible GitHub project. No cloud, no telemetry.
+<p align="center">
+  <img src="docs/dashboard.png" alt="Tracker dashboard" width="900">
+</p>
 
-## How it works
+## Why Tracker
 
-1. Run the agent on each OS with `tracker run`.
-2. The agent samples the active window every `N` seconds (default: 5 s).
-3. If you are idle longer than the threshold (default: 120 s), time is counted as idle.
-4. Events are written to a local SQLite database.
-5. `tracker report` or `tracker web` shows summaries (by OS / app / category).
+- **Private by default** — everything stays in a local SQLite DB. No account, no cloud, no telemetry.
+- **Cross-platform** — one tool for Windows, macOS, Linux (X11 + Wayland/Hyprland/Sway best-effort).
+- **Useful summaries** — reports by app, category, title, OS, or collection; web dashboard with timeline/heatmap.
+- **Multi-device friendly** — keep a DB per machine and `merge` them into one report.
+- **Hackable** — small Python codebase, YAML category rules, CLI + JSON/CSV/Markdown export.
 
-## Installation
+## Quick start
 
 ```bash
 git clone https://github.com/MOSTAFAcz/tracker.git
 cd tracker
-python3 -m venv .venv
-# Linux/macOS
-source .venv/bin/activate
-# Windows (PowerShell)
-# .venv\Scripts\Activate.ps1
-
+python -m venv .venv
+# Linux/macOS: source .venv/bin/activate
+# Windows:     .venv\Scripts\Activate.ps1
 pip install -e ".[web]"
+
+tracker run                     # start tracking (foreground)
+tracker report --since today    # terminal summary
+tracker web                     # dashboard at http://127.0.0.1:8787
 ```
 
-Minimal dependency: `psutil`. The web dashboard needs `flask` (optional `web` extra).
-On macOS, for the best app/title detection you can also install `pyobjc` (`pip install pyobjc`).
+Minimal dependency: `psutil`. Web dashboard: `flask` (`.[web]` extra).
+
+## How it works
+
+1. `tracker run` samples the active app/window/idle state every few seconds (default 5 s).
+2. Idle time above the threshold (default 120 s) is counted as idle.
+3. Events are stored locally in SQLite.
+4. `tracker report` / `tracker web` aggregate by OS, app, category, title, or collection.
 
 ## Usage
 
-### 1) Run the agent (foreground)
-
 ```bash
-tracker run
-# or
-python -m tracker run
-```
-
-Useful options:
-
-```bash
+# run agent
 tracker --db ~/tracker.db run --interval 5 --idle-threshold 120
-tracker --db ~/tracker.db run --once   # single sample (debug)
-```
+tracker --db ~/tracker.db run --once      # single sample (debug)
 
-### 2) Terminal report
-
-```bash
+# reports
 tracker report --since today --by category
-tracker report --since week --by app
+tracker report --since week  --by app
 tracker report --since month --by os
-tracker report --since today --by title
-tracker report --since week --by collection
-tracker report --since week --format md --out summary.md
-tracker report --since week --format json
-tracker report --digest  # weekly Markdown digest in your data dir
-```
+tracker report --since week  --by title
+tracker report --since week  --format md --out summary.md
+tracker report --since week  --format json
+tracker report --digest                     # weekly Markdown digest
 
-CSV export:
-
-```bash
+# export
 tracker report --since week --by app --csv > report.csv
-tracker report --since all --csv --out all.csv
-```
 
-### 3) Web dashboard
-
-```bash
+# dashboard
 tracker web --host 127.0.0.1 --port 8787
-```
+tracker web --token my-secret               # or TRACKER_TOKEN=my-secret
 
-Open: http://127.0.0.1:8787
-
-The dashboard reads the same SQLite DB and shows summaries, a timeline, a live "Right now" indicator with auto-refresh, collections with daily goals/limits, and config export/import.
-
-To protect the dashboard/API with a token:
-
-```bash
-tracker web --token my-secret
-# or set TRACKER_TOKEN=my-secret
-```
-
-### 4) Merge DBs from multiple OSes
-
-If each OS keeps its own DB (recommended), merge them into one report DB:
-
-```bash
+# merge DBs from multiple machines
 tracker --db ~/merged.db merge /mnt/shared/tracker-linux.db
 tracker --db ~/merged.db merge /mnt/shared/tracker-windows.db
 tracker --db ~/merged.db report --since week --by os
-```
 
-Deduplication is simple (by timestamp + os + app + title + seconds).
-
-Collections, app assignments, and daily goals/limits can be backed up and restored:
-
-```bash
+# config backup/restore (collections, goals, assignments)
 tracker config export > config.json
 tracker config import config.json
+
+# diagnostics
+tracker doctor
 ```
 
-## Privacy, focus & settings
+## Dashboard features
 
-The dashboard includes a **Settings & privacy** panel (sampling interval, idle threshold, always-redact titles, desktop limit alerts, autostart toggle) and a regex **ignore list** (skip recording or redact app/title). Changes are picked up by a running agent automatically.
-
-- **Focus sessions**: start a Pomodoro timer linked to a collection; active tracking time during the session is recorded in history.
-- **Toasts & desktop alerts**: exceeding a daily collection limit triggers an in-browser toast (and optional `notify-send`/macOS/Windows notification).
-- **Visuals**: timeline, weekday×hour heatmap, per-OS breakdown, searchable recent samples.
-- **Category rules editor**: edit `rules.yaml` in the browser and save or reset to default; the agent reloads it automatically.
-- **Reports**: JSON / Markdown exports and CSV, plus `--digest` for a weekly Markdown digest.
-
-Browser notifications need permission; enable "Desktop limit alerts" in settings to request it.
-
-## Diagnostics
-
-```bash
-tracker doctor   # OS, backend, active-window probe, dependencies, permissions, DB health
-```
-
-## Autostart
-
-```bash
-tracker autostart install
-tracker autostart status
-tracker autostart uninstall
-```
-
-- **Linux:** creates `~/.config/systemd/user/tracker.service` and enables it (`systemctl --user`)
-- **macOS:** creates `~/Library/LaunchAgents/com.user.tracker.plist` and loads it via `launchctl`
-- **Windows:** creates a Scheduled Task `TrackerAgent` (runs at logon)
-
-> On macOS, Accessibility permission may be required to read window titles. On Linux/Wayland, title access depends on the compositor.
+- live “Right now” view + auto-refresh
+- summaries, timeline, weekday×hour heatmap, per-OS breakdown
+- collections with daily goals/limits, focus (Pomodoro) sessions
+- category rules editor (`rules.yaml`) with save/reset
+- ignore list (skip/redact by app/title regex), privacy/redaction settings
+- JSON/Markdown/CSV export
 
 ## Category rules
 
-`rules.default.yaml` maps app/title to categories (`code`, `web`, `chat`, `media`, ...).
-
-Custom rules can be placed at:
-
-- `~/.local/share/tracker/rules.yaml` (Linux)
-- `~/Library/Application Support/tracker/rules.yaml` (macOS)
-- `%APPDATA%\tracker\rules.yaml` (Windows)
-
-or passed with `--rules /path/to/rules.yaml`.
-
-Format:
+`rules.default.yaml` maps app/title to categories (`code`, `web`, `chat`, `media`, ...). First match wins.
 
 ```yaml
 rules:
@@ -164,9 +106,21 @@ rules:
 default_category: other
 ```
 
-Rules are evaluated top-to-bottom; first match wins.
+Custom rules: `~/.local/share/tracker/rules.yaml` (Linux), `~/Library/Application Support/tracker/rules.yaml` (macOS), `%APPDATA%\tracker\rules.yaml` (Windows), or `--rules PATH`.
 
-## OS / backend support
+## Autostart
+
+```bash
+tracker autostart install
+tracker autostart status
+tracker autostart uninstall
+```
+
+- **Linux:** `~/.config/systemd/user/tracker.service` (`systemctl --user`)
+- **macOS:** `~/Library/LaunchAgents/com.user.tracker.plist` (`launchctl`)
+- **Windows:** Scheduled Task `TrackerAgent` (runs at logon)
+
+## OS support
 
 | OS | Backend | App | Window title | Idle | Note |
 |---|---|---:|---:|---:|---|
@@ -175,39 +129,19 @@ Rules are evaluated top-to-bottom; first match wins.
 | Linux X11 | `xprop`/`xdotool` + `xprintidle` | yes | yes | yes | simplest path |
 | Linux Wayland (Hyprland) | `hyprctl` | yes | yes | partial | works well |
 | Linux Wayland (Sway/wlroots) | `swaymsg`/IPC | yes | yes | partial | works well |
-| Linux Wayland (KDE) | best-effort (`kdotool`/XWayland) | partial | partial | partial | depends on tools/environment |
-| Linux Wayland (GNOME) | best-effort (DBus extension) | partial | partial | yes (Mutter IdleMonitor) | natively limited; full data may need a GNOME extension |
+| Linux Wayland (KDE/GNOME) | best-effort | partial | partial | partial | compositor-dependent |
 
-## Project structure
+## Privacy
 
-```text
-tracker/
-  tracker/
-    backends/      # OS-specific active window/idle detection
-    web/           # static dashboard (Flask template + JS/CSS)
-    cli.py         # CLI
-    core.py        # sampling loop
-    storage.py     # SQLite
-    rules.py       # categorization
-    report.py      # report/export
-    doctor.py      # environment/health checks
-  rules.default.yaml
-  pyproject.toml
-```
-
-## Limitations (honest)
-
-- On **GNOME Wayland** there is no standard active-window API; without an extension app/title can be limited.
-- Window titles may contain sensitive info (document names). Data is local, but keep that in mind.
-- `merge` is simple (no advanced conflict resolution).
+Tracker is local-first. Data never leaves your machine unless you export/share it yourself. The dashboard can be protected with `--token` / `TRACKER_TOKEN`. Use ignore rules to skip or redact sensitive apps/titles.
 
 ## Development
 
 ```bash
 pip install -e ".[web,dev]"
-pytest -q
+python -m pytest -q
 ```
 
 ## License
 
-MIT
+[MIT](LICENSE)
