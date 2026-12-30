@@ -1,10 +1,11 @@
 name: Build PyInstaller Binaries
 
 on:
-  push:
-    tags: ["v*"]
   release:
     types: [published]
+
+permissions:
+  contents: write
 
 jobs:
   build-linux:
@@ -13,8 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install PyInstaller
-        run: pip install pyinstaller
+      - run: pip install pyinstaller flask psutil
       - name: Build Linux binary
         run: |
           rm -rf build dist
@@ -22,27 +22,15 @@ jobs:
             --add-data "rules.default.yaml:." \
             --add-data "tracker/web/templates:tracker/web/templates" \
             --add-data "tracker/web/static:tracker/web/static" \
-            --hidden-import tracker \
-            --hidden-import tracker.backends \
-            --hidden-import flask \
-            --hidden-import psutil \
-            --hidden-import tracker._run \
-            --hidden-import tracker.cli \
-            --hidden-import tracker.core \
-            --hidden-import tracker.web \
-            --hidden-import tracker.rules \
-            --hidden-import tracker.doctor \
-            --hidden-import tracker.notifier \
-            --hidden-import tracker.privacy \
-            --hidden-import tracker.i18n \
-            --collect-data flask \
-            --collect-data psutil \
-            tracker/_run.py
-      - name: Upload Linux artifact
-        uses: actions/upload-artifact@v4
+            --hidden-import tracker --hidden-import tracker.backends --hidden-import flask --hidden-import psutil \
+            --hidden-import tracker._run --hidden-import tracker.cli --hidden-import tracker.core --hidden-import tracker.web \
+            --hidden-import tracker.rules --hidden-import tracker.doctor --hidden-import tracker.notifier --hidden-import tracker.privacy --hidden-import tracker.i18n \
+            --collect-data flask --collect-data psutil tracker/_run.py
+          chmod +x dist/tracker
+          tar -C dist -czf tracker-linux-x64.tar.gz tracker
+      - uses: softprops/action-gh-release@v2
         with:
-          name: tracker-linux
-          path: dist/tracker
+          files: tracker-linux-x64.tar.gz
 
   build-windows:
     runs-on: windows-latest
@@ -50,36 +38,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install PyInstaller
-        run: pip install pyinstaller
+      - run: pip install pyinstaller flask psutil
       - name: Build Windows binary
+        shell: bash
         run: |
           rm -rf build dist
           pyinstaller --name tracker --onefile --windowed \
-            --add-data "rules.default.yaml:." \
-            --add-data "tracker/web/templates:tracker/web/templates" \
-            --add-data "tracker/web/static:tracker/web/static" \
-            --hidden-import tracker \
-            --hidden-import tracker.backends \
-            --hidden-import flask \
-            --hidden-import psutil \
-            --hidden-import tracker._run \
-            --hidden-import tracker.cli \
-            --hidden-import tracker.core \
-            --hidden-import tracker.web \
-            --hidden-import tracker.rules \
-            --hidden-import tracker.doctor \
-            --hidden-import tracker.notifier \
-            --hidden-import tracker.privacy \
-            --hidden-import tracker.i18n \
-            --collect-data flask \
-            --collect-data psutil \
-            tracker/_run.py
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+            --add-data "rules.default.yaml;." \
+            --add-data "tracker/web/templates;tracker/web/templates" \
+            --add-data "tracker/web/static;tracker/web/static" \
+            --hidden-import tracker --hidden-import tracker.backends --hidden-import flask --hidden-import psutil \
+            --hidden-import tracker._run --hidden-import tracker.cli --hidden-import tracker.core --hidden-import tracker.web \
+            --hidden-import tracker.rules --hidden-import tracker.doctor --hidden-import tracker.notifier --hidden-import tracker.privacy --hidden-import tracker.i18n \
+            --collect-data flask --collect-data psutil tracker/_run.py
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path dist/tracker.exe -DestinationPath tracker-windows-x64.zip
+      - uses: softprops/action-gh-release@v2
         with:
-          name: tracker-windows
-          path: dist/tracker.exe
+          files: tracker-windows-x64.zip
 
   build-macos:
     runs-on: macos-latest
@@ -87,8 +64,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install PyInstaller
-        run: pip install pyinstaller
+      - run: pip install pyinstaller flask psutil
       - name: Build macOS binary
         run: |
           rm -rf build dist
@@ -96,24 +72,12 @@ jobs:
             --add-data "rules.default.yaml:." \
             --add-data "tracker/web/templates:tracker/web/templates" \
             --add-data "tracker/web/static:tracker/web/static" \
-            --hidden-import tracker \
-            --hidden-import tracker.backends \
-            --hidden-import flask \
-            --hidden-import psutil \
-            --hidden-import tracker._run \
-            --hidden-import tracker.cli \
-            --hidden-import tracker.core \
-            --hidden-import tracker.web \
-            --hidden-import tracker.rules \
-            --hidden-import tracker.doctor \
-            --hidden-import tracker.notifier \
-            --hidden-import tracker.privacy \
-            --hidden-import tracker.i18n \
-            --collect-data flask \
-            --collect-data psutil \
-            tracker/_run.py
-      - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+            --hidden-import tracker --hidden-import tracker.backends --hidden-import flask --hidden-import psutil \
+            --hidden-import tracker._run --hidden-import tracker.cli --hidden-import tracker.core --hidden-import tracker.web \
+            --hidden-import tracker.rules --hidden-import tracker.doctor --hidden-import tracker.notifier --hidden-import tracker.privacy --hidden-import tracker.i18n \
+            --collect-data flask --collect-data psutil tracker/_run.py
+          chmod +x dist/tracker
+          tar -C dist -czf tracker-macos-x64.tar.gz tracker
+      - uses: softprops/action-gh-release@v2
         with:
-          name: tracker-macos
-          path: dist/tracker
+          files: tracker-macos-x64.tar.gz
